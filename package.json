@@ -1,0 +1,29 @@
+{
+  "name": "cadence-studio",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "standalone": "node standalone.js",
+    "test": "node src/music.test.js",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@tonejs/midi": "^2.0.28",
+    "abcjs": "^6.7.3",
+    "fflate": "^0.8.4",
+    "idb-keyval": "^6.3.0",
+    "lucide-react": "^1.94.0",
+    "midi-file": "^1.2.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "signalsmith-stretch": "^1.3.2"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3",
+    "vite": "^8.4.4"
+  }
+}
