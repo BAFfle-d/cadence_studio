@@ -1,3 +1,5 @@
+import { Crossfade, MoveClip } from "./Crossfade";
+import { timestamp } from "./timeScale";
 import { Arrange, Combine, DuckEditor } from "./TrackTools";
 import { moveTrack, removeTrack } from "./tracks";
 import { detectorHz } from "./ducking";
@@ -71,6 +73,8 @@ function App({ initial }) {
     [tool, setTool] = useState(0),
     [editing, setEditing] = useState(null),
     [preview, setPreview] = useState(null),
+    [crossDraft, setCrossDraft] = useState(null),
+    [focus, setFocus] = useState(null),
     [active, setActive] = useState(null),
     [hidden, hide] = useState(innerWidth < 950),
     [status, msg] = useState(""),
@@ -111,13 +115,15 @@ function App({ initial }) {
     until = preview?.[1] ?? (loop && range ? range[1] : total);
   const live = useMemo(
     () =>
-      !draft || before
-        ? p
-        : {
-            ...p,
-            tracks: p.tracks.map((x) => (x.id === draft.id ? draft : x)),
-          },
-    [p, draft, before],
+      crossDraft && !before
+        ? crossDraft
+        : !draft || before
+          ? p
+          : {
+              ...p,
+              tracks: p.tracks.map((x) => (x.id === draft.id ? draft : x)),
+            },
+    [p, draft, before, crossDraft],
   );
   function notify(s) {
     msg(s);
@@ -134,7 +140,16 @@ function App({ initial }) {
       history.current = [...history.current.slice(-79), p];
     last.current = { key: group, at: now };
     future.current = [];
-    P({ ...p, ...o });
+    const next = { ...p, ...o };
+    if (o.tracks) {
+      const ids = new Set(
+        o.tracks.filter((x) => x.clips.length).map((x) => x.id),
+      );
+      next.crossfades = (next.crossfades || []).filter(
+        (f) => ids.has(f.from) && ids.has(f.to),
+      );
+    }
+    P(next);
   }
   function patch(o, which = t.id) {
     change(
@@ -147,6 +162,11 @@ function App({ initial }) {
     if (!a.current.length) return;
     b.current.push(p);
     P(a.current.pop());
+    notify(
+      redo
+        ? "Redid the last change"
+        : "Undid the last change · Redo is available",
+    );
     last.current = {};
     setRange(null);
     setActive(null);
@@ -188,10 +208,26 @@ function App({ initial }) {
     setEditing(section);
     M("Auto duck section");
   }
-  function previewDuck(track, section, original) {
+  function editCross(f = null) {
+    if (p.tracks.filter((x) => x.clips.length).length < 2) {
+      notify("Add sound to two tracks to make a crossfade.");
+      return;
+    }
+    run(false);
+    setEditing(f);
+    start.current = time.current;
+    M("Crossfade");
+  }
+  function previewSection(track, section, original) {
     const from = Math.max(0, section.start - 0.5 * rate);
-    setPreview([from, Math.min(total, section.end + 0.5 * rate)]);
-    D(track);
+    const isCross = modal === "Crossfade";
+    const limit = isCross && !original ? length(track) : total;
+    setPreview([
+      from,
+      Math.min(limit, section.end + (isCross ? 1 : 0.5) * rate),
+    ]);
+    if (isCross) setCrossDraft(track);
+    else D(track);
     B(original);
     audio.current ??= new AudioContext();
     audio.current.resume();
@@ -199,7 +235,9 @@ function App({ initial }) {
     run(true);
   }
   function close() {
-    if (modal === "Auto duck section") {
+    if (modal === "Auto duck section" || modal === "Crossfade") {
+      if (modal === "Crossfade") seek(start.current);
+      setCrossDraft(null);
       run(false);
       setPreview(null);
       setEditing(null);
@@ -228,6 +266,7 @@ function App({ initial }) {
     setActive(null);
     position((time.current = 0));
     setTool(0);
+    setFocus({ fit: true });
     V("Studio");
   }
   useEffect(() => {
@@ -246,7 +285,7 @@ function App({ initial }) {
     return () => clearTimeout(timeout);
   }, [p]);
   useEffect(() => {
-    if (time.current > total) seek(total);
+    if (!preview && time.current > total) seek(total);
     if (!playing) return;
     const ctx = audio.current,
       from = time.current;
@@ -304,15 +343,29 @@ function App({ initial }) {
   useEffect(() => {
     function keys(e) {
       if (e.key === "Escape") close();
-      if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+      if (
+        e.target.isContentEditable ||
+        ["SELECT", "TEXTAREA"].includes(e.target.tagName) ||
+        (e.target.tagName === "INPUT" &&
+          !["number", "range"].includes(e.target.type))
+      )
+        return;
       if (e.code === "Space" && !e.repeat) {
         e.preventDefault();
-        if (modal === "Auto duck section" && !preview) return;
+        if (
+          (modal === "Auto duck section" || modal === "Crossfade") &&
+          !preview
+        )
+          return;
         transport();
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !modal) {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        ["z", "y"].includes(e.key.toLowerCase()) &&
+        !modal
+      ) {
         e.preventDefault();
-        undo(e.shiftKey);
+        undo(e.shiftKey || e.key.toLowerCase() === "y");
       }
     }
     window.addEventListener("keydown", keys);
@@ -409,6 +462,10 @@ function App({ initial }) {
     setTool,
     editDuck,
     reorder,
+    playing,
+    editCross,
+    focus,
+    transfer: () => M("Move clip"),
     active,
     setActive,
     hidden,
@@ -462,17 +519,23 @@ function App({ initial }) {
         <div className="row actions">
           <button
             title="Undo"
+            className="history"
+            aria-keyshortcuts="Control+Z Meta+Z"
             disabled={!history.current.length}
             onClick={() => undo()}
           >
             <Undo2 />
+            Undo
           </button>
           <button
             title="Redo"
+            className="history"
+            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
             disabled={!future.current.length}
             onClick={() => undo(true)}
           >
             <Redo2 />
+            Redo
           </button>
           <i className="sep" />
           <button title="Help" onClick={() => M("Getting started")}>
@@ -540,10 +603,7 @@ function App({ initial }) {
             <Repeat2 />
           </button>
           <i className="sep" />
-          <code>
-            {clock(pos / rate)}.
-            {String(Math.floor((pos / rate) * 100) % 100).padStart(2, "0")}
-          </code>
+          <code>{timestamp(pos / rate)}</code>
           <span>/ &nbsp;{clock(total / rate)}</span>
           <Help>
             Space plays or pauses. Click the timeline to jump. Loop repeats your
@@ -581,6 +641,15 @@ function App({ initial }) {
                 meter={meter}
                 range={range}
                 editDuck={editDuck}
+                editCross={editCross}
+                zoomFade={(edge, duration, sign) => {
+                  run(false);
+                  setRange(null);
+                  setTool(0);
+                  seek(edge + sign * duration * rate);
+                  setFocus({ edge, duration, sign });
+                  if (innerWidth <= 950) hide(true);
+                }}
                 close={() => hide(true)}
                 effects={() => {
                   D(t);
@@ -687,13 +756,51 @@ function App({ initial }) {
                 }}
               />
             )}
+            {modal === "Crossfade" && (
+              <Crossfade
+                p={p}
+                t={t}
+                pos={pos}
+                range={range}
+                original={editing}
+                pause={() => run(false)}
+                playing={playing}
+                preview={previewSection}
+                before={before}
+                apply={(next, removed) => {
+                  change(next);
+                  close();
+                  setRange(null);
+                  setActive(null);
+                  notify(
+                    removed
+                      ? "Crossfade removed"
+                      : "Crossfade applied · Click the blend to edit it",
+                  );
+                }}
+              />
+            )}
+            {modal === "Move clip" && (
+              <MoveClip
+                p={p}
+                t={t}
+                index={active}
+                apply={(tracks, id) => {
+                  change({ tracks });
+                  select(id);
+                  setActive(null);
+                  close();
+                  notify("Moved one clip · Undo to move it back");
+                }}
+              />
+            )}
             {modal === "Auto duck section" && (
               <DuckEditor
                 p={p}
                 t={t}
                 range={range}
                 original={editing}
-                preview={previewDuck}
+                preview={previewSection}
                 playing={playing}
                 before={before}
                 pause={() => run(false)}
@@ -867,11 +974,19 @@ function App({ initial }) {
                   also let you move tracks or combine several recordings onto
                   one line.
                 </p>
+                <h3>Blend two tracks</h3>
+                <p>
+                  Select the overlap on the outgoing track and choose Crossfade.
+                  Preview both versions or move the second track to start at the
+                  blend. Zoom beside Fade in or Fade out to see the edge in
+                  milliseconds. Drag the white handles to set a fade.
+                </p>
                 <h3>Take a section</h3>
                 <p>
                   Choose the dotted rectangle, drag across the timeline and
                   choose Export. Pick just the tracks you want. Use Ctrl or ⌘ +
-                  Z to undo edits.
+                  Z to undo edits. Add Shift to redo, or use Ctrl + Y. The Undo
+                  and Redo buttons are at the top.
                 </p>
                 <p>Look for the little ⓘ icons for tips as you work.</p>
               </>

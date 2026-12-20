@@ -1,3 +1,6 @@
+import { end } from "./music";
+import { firstClip, transitions } from "./fades";
+import { timestamp } from "./timeScale";
 import React, { useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -11,6 +14,8 @@ import {
   AudioLines,
   PanelRightClose,
   Sparkles,
+  ZoomIn,
+  Shuffle,
   Minus,
   Plus,
 } from "lucide-react";
@@ -155,6 +160,8 @@ export function Inspector({
   meter,
   range,
   editDuck,
+  editCross,
+  zoomFade,
 }) {
   const change = (k) => (v) => patch({ [k]: v });
   const others = p.tracks.filter((x) => x.id !== t.id);
@@ -227,29 +234,83 @@ export function Inspector({
         <div className="row">
           <b>Fades</b>
           <Help>
-            Ease in at the start or taper off at the end. Choose how many
-            seconds each takes.
+            Type a length in milliseconds. 1,000 ms is one second. Use the
+            magnifier to see a fade up close. Drag the white handle on the
+            waveform to adjust it.
           </Help>
+          <button
+            className="push tint"
+            onClick={() => editCross()}
+            disabled={!others.length}
+          >
+            <Shuffle size={14} />
+            Crossfade
+          </button>
         </div>
-        {["fadeIn", "fadeOut"].map((k, i) => (
-          <div className="row fade" key={k}>
-            Fade {i ? "out" : "in"}
-            <div className="step push row">
+        {["fadeIn", "fadeOut"].map((k, i) => {
+          const label = i ? "Fade out" : "Fade in",
+            ms = Math.round(1000 * t[k]);
+          const update = (v) => change(k)(Math.max(0, Math.round(v)) / 1000);
+          return (
+            <div className="row fade" key={k}>
+              {label}
               <button
-                aria-label={"Shorten " + k}
-                onClick={() => change(k)(Math.max(0, t[k] - 0.25))}
+                className="edge-zoom"
+                disabled={!t.clips.length}
+                title={"Zoom to " + label.toLowerCase()}
+                onClick={() =>
+                  zoomFade(i ? end(t) : firstClip(t), t[k], i ? -1 : 1)
+                }
               >
-                <Minus size={14} />
+                <ZoomIn size={15} />
               </button>
-              {t[k]} s
-              <button
-                aria-label={"Extend " + k}
-                onClick={() => change(k)(t[k] + 0.25)}
-              >
-                <Plus size={14} />
-              </button>
+              <div className="step push row">
+                <button
+                  aria-label={"Shorten " + k}
+                  title="Shorten by 1 ms · Shift for 100 ms"
+                  onClick={(e) => update(ms - (e.shiftKey ? 100 : 1))}
+                >
+                  <Minus size={13} />
+                </button>
+                <input
+                  aria-label={label + " milliseconds"}
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={ms}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => update(+e.target.value)}
+                />
+                ms
+                <button
+                  aria-label={"Extend " + k}
+                  title="Extend by 1 ms · Shift for 100 ms"
+                  onClick={(e) => update(ms + (e.shiftKey ? 100 : 1))}
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
             </div>
-          </div>
+          );
+        })}
+        {transitions(p, t.id).map((f) => (
+          <button
+            key={f.start}
+            className="duck-link"
+            onClick={() => editCross(f)}
+          >
+            <span className="cut">
+              {f.from === t.id ? "To " : "From "}
+              {
+                p.tracks.find((x) => x.id === (f.from === t.id ? f.to : f.from))
+                  ?.name
+              }
+            </span>
+            <span>
+              {timestamp((f.start * p.base) / p.bpm)} –{" "}
+              {timestamp((f.end * p.base) / p.bpm)}
+            </span>
+          </button>
         ))}
       </section>
       <section>

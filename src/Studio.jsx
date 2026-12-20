@@ -1,3 +1,5 @@
+import { useTimeline, FadeOverlay } from "./Timeline";
+import { visiblePiece, timestamp } from "./timeScale";
 import React, { useState, useRef, useEffect, memo } from "react";
 import {
   MousePointer2,
@@ -6,17 +8,16 @@ import {
   Trash2,
   Magnet,
   Volume1,
-  ZoomIn,
-  ZoomOut,
-  Scan,
+  Shuffle,
+  ArrowDownUp,
   Ellipsis,
   PanelRightOpen,
   Plus,
 } from "lucide-react";
-import { Badge, Help, Slider, colors, clock, spanLabel } from "./controls";
+import { Badge, Help, Slider, colors, spanLabel } from "./controls";
 import { source } from "./audio";
 import { length, clamp, transpose } from "./music";
-const Clip = memo(function Clip({ t, p, c }) {
+const Clip = memo(function Clip({ t, p, c, offset, dur }) {
   const ref = useRef();
   useEffect(() => {
     const el = ref.current;
@@ -29,16 +30,16 @@ const Clip = memo(function Clip({ t, p, c }) {
       ctx.fillStyle = colors[t.color % colors.length];
       if (t.kind === "keys" && !t.source) {
         const notes = t.notes.filter(
-          (n) => n.at < c.offset + c.dur && n.at + n.dur > c.offset,
+          (n) => n.at < offset + dur && n.at + n.dur > offset,
         );
         const ms = notes.map((n) => transpose(p, t, n.m)),
           low = Math.min(...ms),
           high = Math.max(...ms);
         notes.forEach((n, i) =>
           ctx.fillRect(
-            ((n.at - c.offset) * w) / c.dur,
+            ((n.at - offset) * w) / dur,
             h * 0.12 + ((high - ms[i]) * h * 0.72) / Math.max(1, high - low),
-            Math.max(3, (n.dur * w) / c.dur - 3),
+            Math.max(3, (n.dur * w) / dur - 3),
             Math.max(4, h * 0.055),
           ),
         );
@@ -47,8 +48,19 @@ const Clip = memo(function Clip({ t, p, c }) {
       const { b, pad } = await source(t, p, c);
       if (!live) return;
       const a = b.getChannelData(0),
-        step = (b.sampleRate * c.dur) / rate / w,
-        start = b.sampleRate * (pad + c.offset / rate);
+        step = (b.sampleRate * dur) / rate / w,
+        start = b.sampleRate * (pad + offset / rate);
+      // At sample scale draw the signed waveform instead of a mirrored peak.
+      if (step < 8) {
+        ctx.beginPath();
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 2;
+        for (let j = Math.floor(start); j <= Math.ceil(start + w * step); j++) {
+          ctx.lineTo((j - start) / step, h * (0.5 - 0.47 * (a[j] || 0)));
+        }
+        ctx.stroke();
+        return;
+      }
       const peaks = new Float32Array(w);
       for (let x = 0; x < w; x++) {
         for (let j = 0; j < step; j += Math.max(1, Math.floor(step / 140)))
@@ -69,7 +81,18 @@ const Clip = memo(function Clip({ t, p, c }) {
       live = false;
       ro.disconnect();
     };
-  }, [c, t.notes, t.color, p.bpm, p.shift, p.flip, p.root, p.minor]);
+  }, [
+    c,
+    offset,
+    dur,
+    t.notes,
+    t.color,
+    p.bpm,
+    p.shift,
+    p.flip,
+    p.root,
+    p.minor,
+  ]);
   return <canvas ref={ref} />;
 });
 export default function Studio({
@@ -91,16 +114,23 @@ export default function Studio({
   setTool: T,
   editDuck,
   reorder,
+  playing,
+  editCross,
+  transfer,
+  focus,
 }) {
   const [moving, move] = useState(null),
     [drop, over] = useState(null),
-    [zoom, Z] = useState(1),
     [snap, S] = useState(0.25),
     [drag, D] = useState(null);
   const rate = p.bpm / p.base,
     total = Math.max(10, length(p)),
-    pct = (x) => (100 * x) / total + "%",
-    step = (60 / p.base) * snap;
+    { ref, zoomBar, navigator, wheel, left, span, ticks, tick, width } =
+      useTimeline({ pos, total, rate, range, playing, focus });
+  const pct = (x) => (100 * x) / span + "%";
+  const precise = span / rate <= 2;
+  const currentSnap = precise && snap > 0 ? "ms" : String(snap);
+  const step = currentSnap === "ms" ? rate / 1000 : (60 / p.base) * snap;
   function round(x) {
     return clamp(step ? Math.round(x / step) * step : x, 0, total);
   }
@@ -109,7 +139,7 @@ export default function Studio({
       {
         clips: x.clips.flatMap((c) => {
           const d = at - c.start;
-          return d > 0.01 && d < c.dur - 0.01
+          return d > 1e-7 && d < c.dur - 1e-7
             ? [
                 { ...c, dur: d },
                 { ...c, start: at, offset: c.offset + d, dur: c.dur - d },
@@ -149,10 +179,10 @@ export default function Studio({
   function down(e, x, i) {
     const el = e.currentTarget.closest(".lane"),
       r = el.getBoundingClientRect(),
-      at = round(((e.clientX - r.x) / r.width) * total);
+      at = round(left + ((e.clientX - r.x) / r.width) * span);
     if (x) select(x.id);
     setRange(null);
-    setActive(i ?? null);
+    setActive(tool === 0 ? (i ?? null) : null);
     if (tool === 2 && x) {
       split(x, at);
       seek(at);
@@ -162,11 +192,11 @@ export default function Studio({
       start = e.clientX;
     let dest = c?.start;
     const move = (ev) => {
-      const z = round(((ev.clientX - r.x) / r.width) * total);
+      const z = round(left + ((ev.clientX - r.x) / r.width) * span);
       if (tool === 1)
         setRange(z === at ? null : [Math.min(z, at), Math.max(z, at)]);
       else if (c && Math.abs(ev.clientX - start) > 3) {
-        dest = round(c.start + ((ev.clientX - start) * total) / r.width);
+        dest = round(c.start + ((ev.clientX - start) * span) / r.width);
         D({ id: x.id, i, dest });
       }
     };
@@ -179,7 +209,7 @@ export default function Studio({
           x.id,
         );
       else if (tool === 1) {
-        const end = round(((ev.clientX - r.x) / r.width) * total);
+        const end = round(left + ((ev.clientX - r.x) / r.width) * span);
         setActive(null);
         setRange(at === end ? null : [Math.min(at, end), Math.max(at, end)]);
         seek(Math.min(at, end));
@@ -188,23 +218,13 @@ export default function Studio({
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
   }
-  const tick =
-    [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find(
-      (s) => total / rate / zoom / s <= 10,
-    ) || 600;
-  const marks = Array.from(
-    { length: Math.ceil(total / rate / tick) },
-    (_, i) => i * tick,
-  );
+  const selection = range && visiblePiece(...range, left, span);
   const marker = (
     <>
-      <div className="needle" style={{ left: pct(pos) }} />
-      {range && (
-        <div
-          className="selection"
-          style={{ left: pct(range[0]), width: pct(range[1] - range[0]) }}
-        />
+      {pos >= left && pos <= left + span && (
+        <div className="needle" style={{ left: pct(pos - left) }} />
       )}
+      {selection && <div className="selection" style={selection.style} />}
     </>
   );
   return (
@@ -237,58 +257,86 @@ export default function Studio({
           <Trash2 />
         </button>
         <Help>
-          Drag a track name up or down to reorder. Drag a clip to move it.
-          Select a range for Auto duck, export or cutting. Scissors split at the
-          playhead.
+          Drag track names up or down. Click a clip to move it to another line.
+          Zoom follows the playhead or selection. At two seconds or closer, beat
+          snapping switches to milliseconds. Select a range for Auto duck,
+          export or cutting. Scissors split at the playhead.
         </Help>
         {range && p.tracks.length > 1 && (
           <button className="tint duck-action" onClick={() => editDuck(t)}>
             <Volume1 size={16} /> Duck selection
           </button>
         )}
+        {active != null && t?.clips[active] && p.tracks.length > 1 && (
+          <button className="tint move-action" onClick={transfer}>
+            <ArrowDownUp size={15} />
+            Move clip
+          </button>
+        )}
         <i className="sep" />
         <Magnet size={17} color={snap ? "teal" : undefined} />
         <select
           aria-label="Snap to beat"
-          value={snap}
-          onChange={(e) => S(+e.target.value)}
+          title={
+            precise
+              ? "Close-up view uses milliseconds. Choose Snap off for free movement."
+              : "Snap to a beat or millisecond"
+          }
+          value={currentSnap}
+          onChange={(e) => S(e.target.value === "ms" ? "ms" : +e.target.value)}
         >
           <option value="0">Snap off</option>
-          <option value="0.25">1/4 beat</option>
-          <option value="0.5">1/2 beat</option>
-          <option value="1">1 beat</option>
+          <option value="ms">1 ms</option>
+          <option disabled={precise} value="0.25">
+            1/4 beat
+          </option>
+          <option disabled={precise} value="0.5">
+            1/2 beat
+          </option>
+          <option disabled={precise} value="1">
+            1 beat
+          </option>
         </select>
-        <div className="row push zoom">
-          <ZoomOut size={17} />
-          <Slider label="Zoom" value={zoom} on={Z} min={1} max={8} step={0.1} />
-          <ZoomIn size={17} />
-          <button title="Fit project" onClick={() => Z(1)}>
-            <Scan />
-          </button>
-        </div>
+        {zoomBar}
         {hidden && t && (
-          <button title="Track controls" onClick={show}>
+          <button className="open-panel" title="Track controls" onClick={show}>
             <PanelRightOpen />
           </button>
         )}
       </div>
-      <div className="scroll">
+      {range && (
+        <div className="row range-actions">
+          <span>
+            {timestamp(range[0] / rate)} – {timestamp(range[1] / rate)}
+          </span>
+          <b>{Math.round(((range[1] - range[0]) / rate) * 1000)} ms</b>
+          {p.tracks.length > 1 && (
+            <button className="push tint" onClick={() => editCross()}>
+              <Shuffle size={15} />
+              Crossfade
+            </button>
+          )}
+          <button title="Clear selection" onClick={() => setRange(null)}>
+            ×
+          </button>
+        </div>
+      )}
+      <div className="scroll" onWheel={wheel}>
         <div
           className="strip"
           style={{
-            width:
-              "calc(" + zoom * 100 + "% - var(--left) * " + (zoom - 1) + ")",
-            "--tick": pct(tick * rate),
+            "--tick": pct(tick),
+            "--origin": ((-left % tick) / tick) * width * (tick / span) + "px",
           }}
         >
           <div className="track ruler">
             <div className="head row">
               Tracks <small>{p.tracks.length}</small>
             </div>
-            <div className="lane" onPointerDown={(e) => down(e)}>
-              {marks.map((s) => (
-                <span key={s} style={{ left: pct(s * rate) }}>
-                  {clock(s)}
+            <div ref={ref} className="lane" onPointerDown={(e) => down(e)}>
+              {ticks.map(({ at, label }) => (
+                <span key={at} style={{ left: pct(at - left) }}>
+                  {label}
                 </span>
               ))}
               {marker}
@@ -377,35 +425,54 @@ export default function Studio({
                 </div>
               </div>
               <div className="lane" onPointerDown={(e) => down(e, x)}>
-                {x.clips.map((c, i) => (
-                  <div
-                    key={i}
-                    className={
-                      "clip " + (x === t && active === i ? "focus" : "")
-                    }
-                    style={{
-                      left: pct(
-                        drag?.id === x.id && drag.i === i ? drag.dest : c.start,
-                      ),
-                      width: pct(c.dur),
-                      opacity: x.mute ? 0.4 : 1,
-                    }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      down(e, x, i);
-                    }}
-                  >
-                    <Clip t={x} p={p} c={c} />
-                    {c.label && (
-                      <span className="clip-label cut" title={c.label}>
-                        {c.label}
-                      </span>
-                    )}
-                  </div>
-                ))}
+                {x.clips.map((c, i) => {
+                  const start =
+                    drag?.id === x.id && drag.i === i ? drag.dest : c.start;
+                  const piece = visiblePiece(start, start + c.dur, left, span);
+                  if (!piece) return null;
+                  return (
+                    <div
+                      key={i}
+                      className={
+                        "clip " + (x === t && active === i ? "focus" : "")
+                      }
+                      style={{
+                        ...piece.style,
+                        opacity: x.mute ? 0.4 : 1,
+                      }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        down(e, x, i);
+                      }}
+                    >
+                      <Clip
+                        t={x}
+                        p={p}
+                        c={c}
+                        offset={c.offset + piece.offset}
+                        dur={piece.dur}
+                      />
+                      {c.label && (
+                        <span className="clip-label cut" title={c.label}>
+                          {c.label}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+                <FadeOverlay
+                  p={p}
+                  t={x}
+                  selected={x === t && tool === 0}
+                  edit={editCross}
+                  patch={patch}
+                  left={left}
+                  span={span}
+                />
                 {x.sections.map((s, i) => {
                   const trigger = p.tracks.find((y) => y.id === s.duck);
-                  if (!trigger || s.start >= total) return null;
+                  const piece = visiblePiece(s.start, s.end, left, span);
+                  if (!trigger || !piece) return null;
                   return (
                     <button
                       key={i}
@@ -416,10 +483,7 @@ export default function Studio({
                         " · " +
                         spanLabel(s, rate)
                       }
-                      style={{
-                        left: pct(s.start),
-                        width: pct(Math.min(total, s.end) - s.start),
-                      }}
+                      style={piece.style}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => editDuck(x, s)}
                     >
@@ -440,6 +504,7 @@ export default function Studio({
           )}
         </div>
       </div>
+      {navigator}
     </main>
   );
 }

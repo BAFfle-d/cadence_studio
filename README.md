@@ -19,6 +19,23 @@ A beginner-friendly digital audio workstation (DAW) for multitrack audio and MID
 - Open the key menu, choose a new key and press **Apply now**. Notes, playback and exports follow the new key. The BPM control changes speed separately.
 - Import MIDI or write notes in **Score**. Select parts to see multiple staves, then use **Lyrics** to attach words to notes. Try **Visualizer** during playback for four full-screen views.
 
+## Crossfade from one track to another
+
+1. Select the dotted rectangle and drag across the outgoing track where you want the transition. Choose **Crossfade**. You can also open it from **Fades** in the track controls.
+2. Pick the two tracks. The outgoing track starts at its usual level and ends silent. The incoming track starts silent and takes over. If the clips don’t overlap, **Move … to start here** moves all clips on the incoming track together.
+3. Enter the duration in milliseconds. **Smooth blend** sounds fuller through the middle. **Straight blend** can work well for two similar sounds.
+4. Compare **Before** and **After**, then choose **Apply crossfade**. Click the blend in the timeline to edit or remove it. **Undo** also reverses any move made when applying the blend.
+
+A crossfade controls the two whole tracks. To bring the first one back, add a later crossfade in the opposite direction. Transitions on the same track cannot overlap. Use Auto duck for a temporary dip under speech. Export WAV to hear these changes.
+
+## Edit a fade down to the millisecond
+
+Click the magnifier beside **Fade in** or **Fade out**. Drag the white square on the waveform or type a duration in milliseconds. The + and − buttons change it by 1 ms, or 100 ms with Shift held. A second is 1,000 ms.
+
+The zoom slider follows your selection or playhead. At maximum zoom the visible window spans 10 ms, even in a long recording. Beat snapping switches to 1 ms when the view reaches two seconds or less. Choose **Snap off** for free movement. Use the bottom bar to pan or **Fit project** to go back.
+
+Use **Undo** and **Redo** in the top bar or press Ctrl/Command + Z and Ctrl/Command + Shift + Z. Ctrl + Y also redoes a change.
+
 ## Make space for each intro
 
 1. Pick the **dotted rectangle** and drag across the part of the music you want to lower.
@@ -30,7 +47,9 @@ Sections on a track cannot overlap. The music returns to its usual level outside
 
 ## Organize dialogue
 
-Drag a track name up or down, or use **… → Move up / Move down**. To put several recordings on one line, open **… → Combine tracks** on the line you want to keep. Check the tracks to bring in.
+Drag a track name up or down, or use **… → Move up / Move down**. To move just one spoken line, select its clip with the arrow tool and click **Move clip**. Pick a destination and keep its start time or place it at the end.
+
+To put several recordings on one line, open **… → Combine tracks** on the line you want to keep. Check the tracks to bring in.
 
 - **Keep timing** preserves the original start times and gaps. Use it for lines that take turns.
 - **Place one after another** appends each selected track in track order, keeping gaps inside it. Use it when several recordings start at zero.
@@ -66,4 +85,4 @@ npm run build
 npm run standalone
 ```
 
-The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips, section ducking, track order and combined project backups. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.
+The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips, section ducking, track order, crossfades, millisecond zoom, single-clip moves and project backups. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.

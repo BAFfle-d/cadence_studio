@@ -1,7 +1,15 @@
+import {
+  transitions,
+  fadePoints,
+  transitionPoints,
+  scheduleGain,
+  edgeLevel,
+  transitionLevel,
+} from "./fades.js";
 import { duckEnvelope, duckRules, detectorHz } from "./ducking.js";
 import Stretch from "signalsmith-stretch";
 import { get, set } from "idb-keyval";
-import { transpose, clamp, end, track } from "./music.js";
+import { transpose, clamp, track } from "./music.js";
 const sr = 44100,
   tau = Math.PI * 2,
   originals = new Map(),
@@ -245,7 +253,27 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
       wet.gain.value = t[amount] / 115;
       tail.connect(fx).connect(wet).connect(gain);
     }
-    gain.connect(pan).connect(master);
+    // Short fades need sample-time ramps, independent of the meter refresh rate.
+    const list = transitions(p, t.id);
+    let output = gain;
+    const edges = (t.fadeIn || t.fadeOut) && t.clips.length;
+    if (edges)
+      output = scheduleGain(
+        ctx,
+        output,
+        fadePoints(t, rate, from, to),
+        rate,
+        when,
+      );
+    if (list.length)
+      output = scheduleGain(
+        ctx,
+        output,
+        transitionPoints(list, t.id, from, to),
+        rate,
+        when,
+      );
+    output.connect(pan).connect(master);
     const curve = new Float32Array(
         Math.max(2, Math.ceil(duration * detectorHz) + 1),
       ),
@@ -257,22 +285,15 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
         to,
         curve.length,
       );
-    const first = Math.min(...t.clips.map((c) => c.start)),
-      last = end(t);
+    const meter = (meters[t.id] = new Float32Array(curve.length));
     for (let i = 0; i < curve.length; i++) {
-      const s = from / rate + (duration * i) / (curve.length - 1);
-      const fade = clamp(
-        Math.min(
-          1,
-          t.fadeIn ? (s - first / rate) / t.fadeIn : 1,
-          t.fadeOut ? (last / rate - s) / t.fadeOut : 1,
-        ),
-        0,
-        1,
-      );
-      curve[i] = (fade * duck[i] * t.vol) / 100;
+      const time = from + ((to - from) * i) / (curve.length - 1);
+      curve[i] = (duck[i] * t.vol) / 100;
+      meter[i] =
+        curve[i] *
+        (edges ? edgeLevel(t, rate, time) : 1) *
+        transitionLevel(list, t.id, time);
     }
-    meters[t.id] = curve;
     gain.gain.setValueCurveAtTime(curve, when, duration);
 
     for (const c of t.clips) {

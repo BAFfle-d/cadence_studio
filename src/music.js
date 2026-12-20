@@ -66,6 +66,7 @@ export function arranged(t) {
 export const empty = () => ({
   name: "Untitled",
   tracks: [],
+  crossfades: [],
   bpm: 96,
   base: 96,
   root: 0,

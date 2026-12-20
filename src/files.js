@@ -63,6 +63,9 @@ export async function openProject(data) {
     id: ids.get(t.id),
     ...remapDucking(t, (id) => ids.get(id)),
   }));
+  p.crossfades = (p.crossfades || [])
+    .filter((f) => ids.has(f.from) && ids.has(f.to))
+    .map((f) => ({ ...f, from: ids.get(f.from), to: ids.get(f.to) }));
   return p;
 }
 export function importMidi(data, p) {

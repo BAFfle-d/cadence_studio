@@ -89,3 +89,55 @@ export function combineTracks(tracks, destination, ids, append = false) {
     });
   return { tracks: result };
 }
+
+// A single clip moves to the destination mixer but keeps its original source.
+// Copy only its own notes so edits to either part stay independent.
+export function moveClip(tracks, sourceId, index, targetId, start) {
+  const src = tracks.find((t) => t.id === sourceId),
+    dst = tracks.find((t) => t.id === targetId);
+  const c = src?.clips[index];
+  if (!c || !dst || src === dst || !!src.source !== !!dst.source)
+    return {
+      error: "Move recordings to an audio line and notes to a MIDI line.",
+    };
+  if (
+    dst.clips.some(
+      (x) => x.start < start + c.dur - 1e-7 && x.start + x.dur > start + 1e-7,
+    )
+  )
+    return {
+      error:
+        "That spot already has a clip. Choose a gap or place this clip at the end.",
+    };
+  const moved = { ...c, start, label: c.label || src.name };
+  let notes = dst.notes;
+  if (src.source) {
+    moved.source = c.source || src.source;
+    moved.sourceRate = c.sourceRate || src.sourceRate || 1;
+  } else {
+    const offset = dst.notes.reduce(
+      (max, n) => Math.max(max, n.at + n.dur),
+      dst.clips.reduce((max, x) => Math.max(max, x.offset + x.dur), 0),
+    );
+    moved.offset = offset;
+    notes = [...notes];
+    for (const n of src.notes) {
+      const a = Math.max(c.offset, n.at),
+        b = Math.min(c.offset + c.dur, n.at + n.dur);
+      if (b > a) notes.push({ ...n, at: offset + a - c.offset, dur: b - a });
+    }
+  }
+  return {
+    tracks: tracks.map((t) =>
+      t === src
+        ? { ...src, clips: src.clips.filter((_, i) => i !== index) }
+        : t === dst
+          ? {
+              ...dst,
+              notes,
+              clips: [...dst.clips, moved].sort((a, b) => a.start - b.start),
+            }
+          : t,
+    ),
+  };
+}
