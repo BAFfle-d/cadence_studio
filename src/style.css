@@ -1527,3 +1527,141 @@ p {
     padding: 7px;
   }
 }
+
+.export-dialog {
+  width: min(560px, 95vw);
+}
+.export-form {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.export-dialog :is(label, .export-settings, .export-selection) {
+  font-weight: 600;
+  font-size: 13px;
+}
+.export-dialog :is(input, select) {
+  font-weight: 450;
+  font-size: 14px;
+}
+.export-dialog :is(input:not([type="checkbox"]), select) {
+  margin-top: 5px;
+}
+.export-name,
+.export-settings,
+.tag-grid,
+.export-tracks {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.export-name {
+  grid-template-columns: minmax(0, 1fr) 114px;
+}
+.export-settings {
+  grid-template-columns: 1fr 1.2fr 1fr;
+}
+.file-stem {
+  position: relative;
+}
+.file-stem span {
+  position: absolute;
+  right: 12px;
+  top: 15px;
+  color: var(--soft);
+  pointer-events: none;
+}
+.export-dialog .file-stem input {
+  padding-right: 54px;
+}
+.export-form p {
+  margin: 8px 0 16px;
+  font-size: 13px;
+}
+.export-form .export-options {
+  margin-top: 14px;
+  gap: 6px;
+}
+.export-form input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.export-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.export-form .tag-summary {
+  margin-top: 9px;
+  white-space: nowrap;
+}
+.tag-summary span,
+.export-selection span.push {
+  font-weight: 450;
+  color: var(--soft);
+}
+.export-selection {
+  margin: 16px 0;
+  border-block: 1px solid var(--line);
+  padding: 15px 0;
+}
+.export-tracks {
+  margin: 9px 0 16px;
+  gap: 6px 14px;
+  overflow: auto;
+  max-height: 125px;
+}
+.export-tracks label.row {
+  min-height: 22px;
+  font-size: 14px;
+  font-weight: 450;
+  min-width: 0;
+}
+.export-range {
+  align-items: flex-end;
+}
+.export-range button {
+  color: var(--green);
+  min-height: 36px;
+}
+.export-bottom span {
+  color: var(--soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tag-grid label:last-child {
+  grid-column: 1/-1;
+}
+@media (max-width: 510px) {
+  .export-settings,
+  .export-name {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .export-name {
+    grid-template-columns: minmax(0, 1fr) 94px;
+  }
+  .export-settings > div:last-child {
+    grid-column: 1/-1;
+  }
+  .export-dialog :is(input:not([type="checkbox"]), select, button) {
+    padding-inline: 8px;
+  }
+  .export-dialog .file-stem input {
+    padding-right: 48px;
+  }
+  .export-options,
+  .export-range,
+  .export-bottom {
+    flex-wrap: wrap;
+  }
+  .export-range label {
+    flex: 1;
+    min-width: 103px;
+  }
+  .export-dialog .export-options button {
+    margin-left: 0;
+  }
+}

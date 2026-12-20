@@ -1,4 +1,5 @@
-import { isAudio, channelName } from "./clips.js";
+import { ExportPanel, Metadata } from "./Export";
+import { channelName } from "./clips.js";
 import { Crossfade, MoveClip } from "./Crossfade";
 import { timestamp } from "./timeScale";
 import { Arrange, Combine, DuckEditor } from "./TrackTools";
@@ -40,8 +41,8 @@ import {
   pitch,
   settings,
 } from "./music";
-import { mix, wav, audioTrack, audible, restoreChannels } from "./audio";
-import { save, download, openProject, importMidi, midiFile } from "./files";
+import { mix, audioTrack, audible, restoreChannels } from "./audio";
+import { save, openProject, importMidi } from "./files";
 import {
   Help,
   clock,
@@ -280,7 +281,15 @@ function App({ initial }) {
     seek(from);
     run(true);
   }
+  const exporting = modal === "Export" || modal === "Export metadata";
+  const heading = modal === "Export metadata" ? "Edit metadata" : modal;
+  function saveMetadata(metadata) {
+    change({ metadata });
+    close();
+  }
   function close() {
+    if (modal === "Export metadata") return M("Export");
+    if (modal === "Edit metadata") return M("Project");
     if (modal === "Auto duck section" || modal === "Crossfade") {
       if (modal === "Crossfade") seek(start.current);
       setCrossDraft(null);
@@ -300,7 +309,7 @@ function App({ initial }) {
     }
     run(false);
     close();
-    change(next);
+    change({ metadata: {}, ...next });
     select(next.tracks[0]?.id);
     setParts(
       next.tracks
@@ -389,6 +398,7 @@ function App({ initial }) {
   useEffect(() => {
     function keys(e) {
       if (e.key === "Escape") close();
+      if (exporting || modal === "Edit metadata") return;
       if (
         e.target.isContentEditable ||
         ["SELECT", "TEXTAREA"].includes(e.target.tagName) ||
@@ -747,9 +757,16 @@ function App({ initial }) {
             if (e.target === e.currentTarget) close();
           }}
         >
-          <div className="dialog card" role="dialog" aria-label={modal}>
+          <div
+            className={
+              "dialog card" +
+              (exporting || modal === "Edit metadata" ? " export-dialog" : "")
+            }
+            role="dialog"
+            aria-label={heading}
+          >
             <div className="row">
-              <h2>{modal}</h2>
+              <h2>{heading}</h2>
               <button className="push" title="Close" onClick={close}>
                 <X />
               </button>
@@ -776,6 +793,12 @@ function App({ initial }) {
                   onClick={() => input.current.click()}
                 >
                   Open project
+                </button>
+                <button
+                  className="outline full"
+                  onClick={() => M("Edit metadata")}
+                >
+                  Edit metadata
                 </button>
                 <button className="outline full" onClick={() => open(empty())}>
                   New blank project
@@ -994,8 +1017,19 @@ function App({ initial }) {
                 </button>
               </>
             )}
-            {modal === "Export" && (
-              <ExportPanel {...desk} close={close} error={error} />
+            {exporting && (
+              <ExportPanel
+                p={p}
+                range={range}
+                close={close}
+                error={error}
+                editing={modal === "Export metadata"}
+                edit={() => M("Export metadata")}
+                save={saveMetadata}
+              />
+            )}
+            {modal === "Edit metadata" && (
+              <Metadata p={p} save={saveMetadata} cancel={close} />
             )}
             {modal === "Write notes" && (
               <Write
@@ -1056,6 +1090,12 @@ function App({ initial }) {
                   choose Export. Pick just the tracks you want. Use Ctrl or ⌘ +
                   Z to undo edits. Add Shift to redo, or use Ctrl + Y. The Undo
                   and Redo buttons are at the top.
+                </p>
+                <h3>Save a finished mix</h3>
+                <p>
+                  Choose Export and type a file name. Try MP3 for sharing or WAV
+                  for editing. Edit metadata adds a title and credits for music
+                  players. Use MIDI to share notes and lyrics.
                 </p>
                 <p>Look for the little ⓘ icons for tips as you work.</p>
               </>
@@ -1158,92 +1198,6 @@ function Write({ p, pos, done }) {
         }
       >
         Add piano track
-      </button>
-    </>
-  );
-}
-function ExportPanel({ p, range, close, error }) {
-  const rate = p.bpm / p.base,
-    total = length(p) / rate;
-  const [format, F] = useState("WAV"),
-    [ids, I] = useState(audible(p).map((t) => t.id)),
-    [a, A] = useState(range ? range[0] / rate : 0),
-    [b, B] = useState(range ? range[1] / rate : total),
-    [busy, S] = useState(false);
-  const tracks = p.tracks.filter((x) => format === "WAV" || !isAudio(x));
-  async function go() {
-    S(true);
-    try {
-      const data =
-        format === "WAV"
-          ? await wav(p, a * rate, b * rate, ids)
-          : midiFile(p, a * rate, b * rate, ids);
-      download(data, p.name + (format === "WAV" ? ".wav" : ".mid"));
-      close();
-    } catch (e) {
-      error(e);
-      S(false);
-    }
-  }
-  return (
-    <>
-      <p>
-        WAV saves the sound you hear. MIDI saves instrument notes and lyrics for
-        another editor.
-      </p>
-      <select value={format} onChange={(e) => F(e.target.value)}>
-        <option>WAV</option>
-        <option>MIDI</option>
-      </select>
-      <h3>Include tracks</h3>
-      {tracks.map((t) => (
-        <p key={t.id}>
-          <label>
-            <input
-              type="checkbox"
-              checked={ids.includes(t.id)}
-              onChange={(e) =>
-                I(
-                  e.target.checked
-                    ? [...ids, t.id]
-                    : ids.filter((i) => i !== t.id),
-                )
-              }
-            />
-            {t.name}
-          </label>
-        </p>
-      ))}
-      {!tracks.length && <p>No compatible tracks to export.</p>}
-      <div className="row">
-        From{" "}
-        <input
-          type="number"
-          step=".1"
-          value={a}
-          onChange={(e) => A(+e.target.value)}
-        />
-        to
-        <input
-          type="number"
-          step=".1"
-          value={b}
-          onChange={(e) => B(+e.target.value)}
-        />
-        seconds
-      </div>
-      <button
-        className="primary full"
-        disabled={
-          busy ||
-          !tracks.some((x) => ids.includes(x.id)) ||
-          b <= a ||
-          a < 0 ||
-          b > total + 0.001
-        }
-        onClick={go}
-      >
-        {busy ? "Mixing…" : "Download " + format}
       </button>
     </>
   );

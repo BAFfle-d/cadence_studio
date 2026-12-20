@@ -15,9 +15,19 @@ A beginner-friendly digital audio workstation (DAW) for multitrack audio and MID
 - Click a track name for volume, stereo position, fades and effects. **M** silences a track and **S** plays it alone. Hover or tap an information icon for a plain-language explanation.
 - Choose **Try effects** and compare **Before** with **After** on the same passage. Close to discard, or apply to keep it. Use Ctrl/Command + Z to undo.
 - For a quieter backing track under a voice, click Acoustic Guitar, enable **Auto duck** and choose Lead Vocal. Adjust how much it dips and how quickly it comes back.
-- Drag clips to move them. Use the dotted rectangle to select a time range. **Export** lets you pick individual tracks for a stereo WAV or MIDI file.
+- Drag clips to move them. Use the dotted rectangle to select a time range. **Export** lets you pick individual tracks for an MP3, WAV or MIDI file.
 - Open the key menu, choose a new key and press **Apply now**. Notes, playback and exports follow the new key. The BPM control changes speed separately.
 - Import MIDI or write notes in **Score**. Select parts to see multiple staves, then use **Lyrics** to attach words to notes. Try **Visualizer** during playback for four full-screen views.
+
+## Export a finished mix
+
+1. Choose **Export**. Change **File name** to name this download. Cadence adds the extension. Your project name stays the same.
+2. Choose **MP3** for sharing, **WAV** for editing or **MIDI** for notes and lyrics. For music, try stereo MP3 at 192 kbps and 44,100 Hz. For spoken voice, try mono at 96 kbps. For video, choose 48,000 Hz if your editor expects it. The source audio is prepared at 44,100 Hz, so a higher output rate cannot restore missing detail.
+3. Pick the tracks and time range. **Normalize volume** optionally raises or lowers the whole audio export so its highest sample before encoding reaches −1 dB. It keeps the balance between tracks and leaves the project unchanged. Check the estimated size beside the download button.
+4. Choose **Edit metadata** to add a title, artist, album, composer, genre, year, track number, copyright and comment. Save to return to the export settings. You can also edit credits from the project menu. Credits stay in the project copy. Uncheck **Include metadata** to omit them from one download.
+5. Download the file. MP3 uses ID3v2.3 tags and WAV uses RIFF INFO tags. Some players show fewer WAV fields or ignore MP3 timing information. Use WAV for precise edits.
+
+Everything runs locally, including the bundled LAME MP3 encoder. For WAV, 16-bit is suitable for listening and 24-bit keeps finer volume differences for later editing.
 
 ## Crossfade from one track to another
 
@@ -26,7 +36,7 @@ A beginner-friendly digital audio workstation (DAW) for multitrack audio and MID
 3. Enter the duration in milliseconds. **Smooth blend** sounds fuller through the middle. **Straight blend** can work well for two similar sounds.
 4. Compare **Before** and **After**, then choose **Apply crossfade**. Click the blend in the timeline to edit or remove it. **Undo** also reverses any move made when applying the blend.
 
-A crossfade controls the two whole tracks. To bring the first one back, add a later crossfade in the opposite direction. Transitions on the same track cannot overlap. Use Auto duck for a temporary dip under speech. Export WAV to hear these changes.
+A crossfade controls the two whole tracks. To bring the first one back, add a later crossfade in the opposite direction. Transitions on the same track cannot overlap. Use Auto duck for a temporary dip under speech. Export WAV or MP3 to hear these changes.
 
 ## Edit a fade down to the millisecond
 
@@ -43,7 +53,7 @@ Use **Undo** and **Redo** in the top bar or press Ctrl/Command + Z and Ctrl/Comm
 3. Compare **Before** and **After**, then choose **Apply auto duck**. Repeat for the next intro, using the same voice or a different one.
 4. Click the dark green strip below the waveform to edit its times or remove it. Each section stays in its timeline position when clips move.
 
-Sections on a track cannot overlap. The music returns to its usual level outside them. Applying the first section replaces whole-track ducking for that track. A voice still triggers the effect when you export just the music to WAV.
+Sections on a track cannot overlap. The music returns to its usual level outside them. Applying the first section replaces whole-track ducking for that track. A voice still triggers the effect when you export just the music to WAV or MP3.
 
 ## Give each side of a cut its own fades
 
@@ -73,7 +83,7 @@ The latest session saves in browser storage when available. Browser storage is s
 - The demo uses synthesized instruments, including a wordless lead. Lyrics are text linked to notes.
 - MIDI instruments can switch between parallel major and natural minor. Cadence adjusts the third, sixth and seventh scale degrees. Check the starting key in the key menu. Drums keep their pitch.
 - Audio recordings can shift in pitch as a whole. Changing the individual chords of a finished recording requires separate notes. Large pitch or speed changes can produce audible artifacts.
-- The score is a simplified 4/4 reading view rounded to sixteenth notes. MIDI export carries notes and lyrics. Use WAV for recorded audio and effects.
+- The score is a simplified 4/4 reading view rounded to sixteenth notes. MIDI export carries notes and lyrics. Use MP3 or WAV for recorded audio and effects.
 - Recording requires microphone permission and a supported browser. Use localhost or HTTPS for reliable microphone and audio worklet access.
 
 ## Run from source
@@ -93,4 +103,4 @@ npm run build
 npm run standalone
 ```
 
-The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips, section ducking, track order, crossfades, millisecond zoom, independent clip fades, channel matching, single-clip moves and project backups. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.
+The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips, section ducking, track order, crossfades, millisecond zoom, independent clip fades, channel matching, single-clip moves, project backups, file naming, MP3 timing, WAV sample formats and embedded credits. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.

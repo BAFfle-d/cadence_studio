@@ -10,7 +10,7 @@ import {
 import { duckEnvelope, duckRules, detectorHz } from "./ducking.js";
 import Stretch from "signalsmith-stretch";
 import { get, set } from "idb-keyval";
-import { transpose, clamp, track } from "./music.js";
+import { transpose, track } from "./music.js";
 const sr = 44100,
   tau = Math.PI * 2,
   originals = new Map(),
@@ -186,8 +186,9 @@ function peaks(t, buffers, rate, duration) {
   }
   return out;
 }
-let impulse;
-function room() {
+const impulses = new Map();
+function room(sr) {
+  let impulse = impulses.get(sr);
   if (!impulse) {
     impulse = new AudioBuffer({
       numberOfChannels: 2,
@@ -200,6 +201,7 @@ function room() {
         a[i] = (2 * Math.random() - 1) * (1 - i / a.length) ** 4;
     }
   }
+  impulses.set(sr, impulse);
   return impulse;
 }
 export const audible = (p) =>
@@ -271,7 +273,7 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
       if (!t[amount]) continue;
       const wet = ctx.createGain(),
         fx = amount === "room" ? ctx.createConvolver() : ctx.createDelay();
-      if (amount === "room") fx.buffer = room();
+      if (amount === "room") fx.buffer = room(ctx.sampleRate);
       else fx.delayTime.value = 30 / p.bpm;
       wet.gain.value = t[amount] / 115;
       tail.connect(fx).connect(wet).connect(gain);
@@ -354,39 +356,12 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
     },
   };
 }
-export async function wav(p, from, to, ids) {
+export async function renderAudio(p, from, to, ids, channels, sampleRate) {
   const ctx = new OfflineAudioContext(
-    2,
-    Math.ceil((((to - from) * p.base) / p.bpm) * sr),
-    sr,
+    channels,
+    Math.ceil((((to - from) * p.base) / p.bpm) * sampleRate),
+    sampleRate,
   );
   await mix(ctx, p, from, to, ids, true);
-  const b = await ctx.startRendering(),
-    bytes = new Uint8Array(44 + 4 * b.length),
-    v = new DataView(bytes.buffer);
-  const tag = (i, s) => bytes.set(new TextEncoder().encode(s), i);
-  tag(0, "RIFF");
-  tag(8, "WAVEfmt ");
-  tag(36, "data");
-  for (const [i, n] of [
-    [4, bytes.length - 8],
-    [16, 16],
-    [24, sr],
-    [28, sr * 4],
-    [40, bytes.length - 44],
-  ])
-    v.setUint32(i, n, true);
-  for (const [i, n] of [
-    [20, 1],
-    [22, 2],
-    [32, 4],
-    [34, 16],
-  ])
-    v.setUint16(i, n, true);
-  for (let ch = 0; ch < 2; ch++) {
-    const a = b.getChannelData(ch);
-    for (let i = 0; i < a.length; i++)
-      v.setInt16(44 + i * 4 + 2 * ch, clamp(a[i], -1, 1) * 32767, true);
-  }
-  return bytes;
+  return ctx.startRendering();
 }
