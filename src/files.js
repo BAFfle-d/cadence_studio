@@ -1,3 +1,4 @@
+import { remapDucking } from "./ducking.js";
 import tone from "@tonejs/midi/build/Midi.js";
 import { writeMidi, parseMidi } from "midi-file";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
@@ -19,36 +20,48 @@ export function download(data, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-export async function save(p) {
-  const files = { "project.json": strToU8(JSON.stringify(p)) };
-  for (const t of p.tracks)
-    if (t.source)
-      files[t.source] = new Uint8Array(
-        await (blobs.get(t.source) || (await get(t.source))).arrayBuffer(),
-      );
-  download(zipSync(files), p.name + ".cadence");
+function recordings(p) {
+  return p.tracks.flatMap((t) => [t, ...t.clips]).filter((x) => x.source);
 }
-// Give restored recordings fresh IDs so an older backup cannot replace another take.
+export async function projectBytes(p) {
+  const files = { "project.json": strToU8(JSON.stringify(p)) };
+  for (const id of new Set(recordings(p).map((r) => r.source))) {
+    files[id] = new Uint8Array(
+      await (blobs.get(id) || (await get(id))).arrayBuffer(),
+    );
+  }
+  return zipSync(files);
+}
+export async function save(p) {
+  download(await projectBytes(p), p.name + ".cadence");
+}
+// Remap each recording once even if several clips reference it.
 export async function openProject(data) {
   const files = unzipSync(data);
   const p = JSON.parse(strFromU8(files["project.json"]));
-  const ids = new Map();
-  for (const t of p.tracks) {
-    if (t.source) {
-      if (!files[t.source]) throw Error("Missing audio file");
-      const b = new Blob([files[t.source]]);
-      t.source = crypto.randomUUID();
-      blobs.set(t.source, b);
-      await set(t.source, b).catch(() => {});
+  const ids = new Map(p.tracks.map((t) => [t.id, crypto.randomUUID()]));
+  const sources = new Map();
+  for (const item of recordings(p)) {
+    if (!sources.has(item.source)) {
+      if (!files[item.source]) throw Error("Missing audio file");
+      const b = new Blob([files[item.source]]);
+      const id = crypto.randomUUID();
+      sources.set(item.source, id);
+      blobs.set(id, b);
+      try {
+        await set(id, b);
+      } catch {
+        /* The in-memory copy still plays in private browsing. */
+      }
     }
-    ids.set(t.id, crypto.randomUUID());
+    item.source = sources.get(item.source);
   }
   p.tracks = p.tracks.map((t) => ({
     ...settings,
     ...t,
     notes: t.notes || [],
     id: ids.get(t.id),
-    duck: ids.get(t.duck) || "",
+    ...remapDucking(t, (id) => ids.get(id)),
   }));
   return p;
 }

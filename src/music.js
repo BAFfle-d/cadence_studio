@@ -26,6 +26,7 @@ export const settings = {
   fadeIn: 0,
   fadeOut: 0,
   duck: "",
+  sections: [],
   depth: 55,
   recovery: 0.25,
   level: 0,

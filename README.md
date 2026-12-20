@@ -19,6 +19,24 @@ A beginner-friendly digital audio workstation (DAW) for multitrack audio and MID
 - Open the key menu, choose a new key and press **Apply now**. Notes, playback and exports follow the new key. The BPM control changes speed separately.
 - Import MIDI or write notes in **Score**. Select parts to see multiple staves, then use **Lyrics** to attach words to notes. Try **Visualizer** during playback for four full-screen views.
 
+## Make space for each intro
+
+1. Pick the **dotted rectangle** and drag across the part of the music you want to lower.
+2. Click **Duck selection**. Choose the voice track that should trigger the change. **Reduce by** sets how far the music dips. **Return time** sets how fast it comes back during a pause.
+3. Compare **Before** and **After**, then choose **Apply auto duck**. Repeat for the next intro, using the same voice or a different one.
+4. Click the dark green strip below the waveform to edit its times or remove it. Each section stays in its timeline position when clips move.
+
+Sections on a track cannot overlap. The music returns to its usual level outside them. Applying the first section replaces whole-track ducking for that track. A voice still triggers the effect when you export just the music to WAV.
+
+## Organize dialogue
+
+Drag a track name up or down, or use **… → Move up / Move down**. To put several recordings on one line, open **… → Combine tracks** on the line you want to keep. Check the tracks to bring in.
+
+- **Keep timing** preserves the original start times and gaps. Use it for lines that take turns.
+- **Place one after another** appends each selected track in track order, keeping gaps inside it. Use it when several recordings start at zero.
+
+Each clip keeps its original label and can still be moved independently. They share the destination track’s settings, and any music that followed those voices for ducking now follows the combined line. Undo separates them again. Combine recordings with recordings, or MIDI parts with MIDI parts. Combined MIDI parts use the destination instrument.
+
 ## Keep a copy of your work
 
 The latest session saves in browser storage when available. Browser storage is specific to the browser and address and may be cleared. Use **Project title → Save project copy** to download a portable `.cadence` file containing your recordings and edits. Back it up before switching devices or replacing a project. The GitHub repository contains the app and synthesized demo. Your audio and projects stay on your device.
@@ -48,4 +66,4 @@ npm run build
 npm run standalone
 ```
 
-The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.
+The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips, section ducking, track order and combined project backups. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.

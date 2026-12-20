@@ -116,6 +116,14 @@ export function Badge({ t }) {
     </span>
   );
 }
+export const spanLabel = (section, rate) =>
+  [section.start, section.end]
+    .map((n) => Math.round((n / rate) * 100))
+    .map(
+      (ticks) =>
+        clock(ticks / 100) + "." + String(ticks % 100).padStart(2, "0"),
+    )
+    .join(" – ");
 const fields = [
   ["room", "Reverb", "Adds a sense of space, like singing in a hall."],
   [
@@ -138,7 +146,16 @@ const fields = [
     "Turns down sudden loud moments so they feel smoother.",
   ],
 ];
-export function Inspector({ p, t, patch, close, effects, meter }) {
+export function Inspector({
+  p,
+  t,
+  patch,
+  close,
+  effects,
+  meter,
+  range,
+  editDuck,
+}) {
   const change = (k) => (v) => patch({ [k]: v });
   const others = p.tracks.filter((x) => x.id !== t.id);
   return (
@@ -238,20 +255,52 @@ export function Inspector({ p, t, patch, close, effects, meter }) {
       <section>
         <div className="row">
           <b>Auto duck</b>
-          <Help deep="Cadence follows the other track’s signal before its volume slider and eases back after the signal drops.">
-            Lower this track automatically while another one plays. Try it on
-            guitar to make space for the voice.
+          <Help deep="Cadence listens before the other track’s volume slider, even if you export just this track. Each section stays at its position on the timeline.">
+            Make space for a voice. Select part of this track, then choose which
+            voice turns it down there.
           </Help>
           <button
-            className={"push toggle " + (t.duck ? "on" : "")}
+            className="push tint"
             disabled={!others.length}
-            aria-label="Auto duck"
-            aria-pressed={!!t.duck}
-            onClick={() => change("duck")(t.duck ? "" : others[0].id)}
+            onClick={() => editDuck(t)}
           >
-            <i />
+            {range ? (
+              "Duck selection"
+            ) : (
+              <>
+                <Plus size={14} />
+                Add section
+              </>
+            )}
           </button>
         </div>
+        {t.sections.map((s, i) => (
+          <button
+            key={i}
+            className="duck-link"
+            title="Edit auto duck section"
+            onClick={() => editDuck(t, s)}
+          >
+            <span className="cut">
+              {others.find((x) => x.id === s.duck)?.name}
+            </span>
+            <span>{spanLabel(s, p.bpm / p.base)}</span>
+          </button>
+        ))}
+        {!t.sections.length && (
+          <div className="row whole">
+            Whole track
+            <button
+              className={"push toggle " + (t.duck ? "on" : "")}
+              disabled={!others.length}
+              aria-label="Auto duck whole track"
+              aria-pressed={!!t.duck}
+              onClick={() => change("duck")(t.duck ? "" : others[0].id)}
+            >
+              <i />
+            </button>
+          </div>
+        )}
         {t.duck && (
           <>
             <p>Turn down when this plays</p>
@@ -281,6 +330,10 @@ export function Inspector({ p, t, patch, close, effects, meter }) {
               unit=" s"
               help="How long it takes to come back to full volume."
             />
+          </>
+        )}
+        {(t.duck || t.sections.length > 0) && (
+          <>
             <p>Current level</p>
             <meter value={meter ?? t.vol / 100} max="1" />
           </>

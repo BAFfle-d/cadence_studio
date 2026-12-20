@@ -1,3 +1,4 @@
+import { duckEnvelope, duckRules, detectorHz } from "./ducking.js";
 import Stretch from "signalsmith-stretch";
 import { get, set } from "idb-keyval";
 import { transpose, clamp, end, track } from "./music.js";
@@ -99,11 +100,16 @@ function synth(t, p, rate) {
   }
   return b;
 }
-export async function source(t, p) {
+export async function source(t, p, clip) {
+  if (clip?.source)
+    t = { ...t, source: clip.source, sourceRate: clip.sourceRate };
+  const cacheKey = t.source || t.id;
   const rate = p.bpm / p.base,
-    k = [rate, p.shift, p.flip, p.root, p.minor, t.source].join("/");
-  const old = cache.get(t.id);
-  if (old?.key === k && old.notes === t.notes) return old.result;
+    k = [rate, p.shift, p.flip, p.root, p.minor, t.source, t.sourceRate].join(
+      "/",
+    );
+  const old = cache.get(cacheKey);
+  if (old?.key === k && (t.source || old.notes === t.notes)) return old.result;
   const result = (async () => {
     if (!t.source) return { b: synth(t, p, rate), pad: 0 };
     const b = await decode(t),
@@ -129,18 +135,20 @@ export async function source(t, p) {
     });
     return { b: await ctx.startRendering(), pad: 0.2 };
   })();
-  cache.set(t.id, { key: k, notes: t.notes, result });
+  cache.set(cacheKey, { key: k, notes: t.notes, result });
   return result;
 }
-function peaks(t, buf, rate, duration) {
-  const out = new Float32Array(Math.ceil(duration * 60) + 1),
-    { b, pad } = buf;
-  for (let ch = 0; ch < b.numberOfChannels; ch++) {
-    const a = b.getChannelData(ch);
-    for (const c of t.clips) {
-      const start = Math.floor((pad + c.offset / rate) * sr);
-      for (let j = 0; j < (c.dur / rate) * sr && j + start < a.length; j += 5) {
-        const i = Math.floor((c.start / rate + j / sr) * 60);
+function peaks(t, buffers, rate, duration) {
+  const out = new Float32Array(Math.ceil(duration * detectorHz) + 1);
+  for (const c of t.clips) {
+    if (!buffers.has(c)) continue;
+    const { b, pad } = buffers.get(c);
+    const start = Math.floor((pad + c.offset / rate) * sr);
+    const frames = Math.min(c.dur / rate, duration - c.start / rate) * sr;
+    for (let ch = 0; ch < b.numberOfChannels; ch++) {
+      const a = b.getChannelData(ch);
+      for (let j = 0; j < frames && j + start < a.length; j += 5) {
+        const i = Math.floor((c.start / rate + j / sr) * detectorHz);
         out[i] = Math.max(out[i], Math.abs(a[start + j]));
       }
     }
@@ -169,13 +177,29 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
   const rate = p.bpm / p.base,
     duration = (to - from) / rate;
   const tracks = p.tracks.filter((t) => ids.includes(t.id)),
-    drivers = p.tracks.filter((t) => tracks.some((x) => x.duck === t.id));
+    rules = new Map(
+      tracks.map((t) => [
+        t.id,
+        duckRules(t).filter((r) => r.start < to && r.end > from),
+      ]),
+    ),
+    triggerIds = new Set([...rules.values()].flat().map((r) => r.duck)),
+    drivers = p.tracks.filter((t) => triggerIds.has(t.id));
   const buffers = new Map(),
     levels = new Map();
+  // Duplicated tracks can share clip objects while playing different notes.
+  // Keep clip lookups local to each track.
   await Promise.all(
-    [...new Set([...tracks, ...drivers])].map(async (t) =>
-      buffers.set(t.id, await source(t, p)),
-    ),
+    [...new Set([...tracks, ...drivers])].map(async (t) => {
+      const clips = new Map();
+      buffers.set(t.id, clips);
+      const lookback = triggerIds.has(t.id) ? 2 * rate : 0;
+      await Promise.all(
+        t.clips
+          .filter((c) => c.start < to && c.start + c.dur > from - lookback)
+          .map(async (c) => clips.set(c, await source(t, p, c))),
+      );
+    }),
   );
   for (const t of drivers)
     levels.set(t.id, peaks(t, buffers.get(t.id), rate, to / rate));
@@ -222,15 +246,21 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
       tail.connect(fx).connect(wet).connect(gain);
     }
     gain.connect(pan).connect(master);
-    const curve = new Float32Array(Math.max(2, Math.ceil(duration * 60) + 1)),
-      driver = levels.get(t.duck);
-    let duck = 0;
+    const curve = new Float32Array(
+        Math.max(2, Math.ceil(duration * detectorHz) + 1),
+      ),
+      duck = duckEnvelope(
+        rules.get(t.id),
+        levels,
+        rate,
+        from,
+        to,
+        curve.length,
+      );
     const first = Math.min(...t.clips.map((c) => c.start)),
       last = end(t);
     for (let i = 0; i < curve.length; i++) {
       const s = from / rate + (duration * i) / (curve.length - 1);
-      const activity = driver?.[Math.floor(s * 60)] || 0;
-      duck = Math.max(duck - 1 / (60 * t.recovery), Math.min(1, activity * 12));
       const fade = clamp(
         Math.min(
           1,
@@ -240,15 +270,16 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
         0,
         1,
       );
-      curve[i] = (fade * (1 - (duck * t.depth) / 100) * t.vol) / 100;
+      curve[i] = (fade * duck[i] * t.vol) / 100;
     }
     meters[t.id] = curve;
     gain.gain.setValueCurveAtTime(curve, when, duration);
-    const { b, pad } = buffers.get(t.id);
+
     for (const c of t.clips) {
       const start = Math.max(from, c.start),
         stop = Math.min(to, c.start + c.dur);
       if (start >= stop) continue;
+      const { b, pad } = buffers.get(t.id).get(c);
       const node = ctx.createBufferSource();
       node.buffer = b;
       node.connect(input);

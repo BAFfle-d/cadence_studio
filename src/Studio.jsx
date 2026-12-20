@@ -5,6 +5,7 @@ import {
   Scissors,
   Trash2,
   Magnet,
+  Volume1,
   ZoomIn,
   ZoomOut,
   Scan,
@@ -12,7 +13,7 @@ import {
   PanelRightOpen,
   Plus,
 } from "lucide-react";
-import { Badge, Help, Slider, colors, clock } from "./controls";
+import { Badge, Help, Slider, colors, clock, spanLabel } from "./controls";
 import { source } from "./audio";
 import { length, clamp, transpose } from "./music";
 const Clip = memo(function Clip({ t, p, c }) {
@@ -43,7 +44,7 @@ const Clip = memo(function Clip({ t, p, c }) {
         );
         return;
       }
-      const { b, pad } = await source(t, p);
+      const { b, pad } = await source(t, p, c);
       if (!live) return;
       const a = b.getChannelData(0),
         step = (b.sampleRate * c.dur) / rate / w,
@@ -86,8 +87,13 @@ export default function Studio({
   add,
   show,
   hidden,
+  tool,
+  setTool: T,
+  editDuck,
+  reorder,
 }) {
-  const [tool, T] = useState(0),
+  const [moving, move] = useState(null),
+    [drop, over] = useState(null),
     [zoom, Z] = useState(1),
     [snap, S] = useState(0.25),
     [drag, D] = useState(null);
@@ -106,7 +112,7 @@ export default function Studio({
           return d > 0.01 && d < c.dur - 0.01
             ? [
                 { ...c, dur: d },
-                { start: at, offset: c.offset + d, dur: c.dur - d },
+                { ...c, start: at, offset: c.offset + d, dur: c.dur - d },
               ]
             : [c];
         }),
@@ -125,7 +131,14 @@ export default function Studio({
         return [
           ...(c.start < a ? [{ ...c, dur: a - c.start }] : []),
           ...(stop > b
-            ? [{ start: b, offset: c.offset + b - c.start, dur: stop - b }]
+            ? [
+                {
+                  ...c,
+                  start: b,
+                  offset: c.offset + b - c.start,
+                  dur: stop - b,
+                },
+              ]
             : []),
         ];
       }),
@@ -165,7 +178,12 @@ export default function Studio({
           { clips: x.clips.map((v) => (v === c ? { ...v, start: dest } : v)) },
           x.id,
         );
-      else seek(at);
+      else if (tool === 1) {
+        const end = round(((ev.clientX - r.x) / r.width) * total);
+        setActive(null);
+        setRange(at === end ? null : [Math.min(at, end), Math.max(at, end)]);
+        seek(Math.min(at, end));
+      } else seek(at);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
@@ -191,7 +209,7 @@ export default function Studio({
   );
   return (
     <main className="card">
-      <div className="tools row">
+      <div className={"tools row " + (range ? "has-range" : "")}>
         {[MousePointer2, SquareDashed, Scissors].map((Icon, i) => (
           <button
             key={i}
@@ -219,9 +237,15 @@ export default function Studio({
           <Trash2 />
         </button>
         <Help>
-          Drag a clip to move it. Select a range to export a section or cut it
-          from one track. Scissors split at the playhead.
+          Drag a track name up or down to reorder. Drag a clip to move it.
+          Select a range for Auto duck, export or cutting. Scissors split at the
+          playhead.
         </Help>
+        {range && p.tracks.length > 1 && (
+          <button className="tint duck-action" onClick={() => editDuck(t)}>
+            <Volume1 size={16} /> Duck selection
+          </button>
+        )}
         <i className="sep" />
         <Magnet size={17} color={snap ? "teal" : undefined} />
         <select
@@ -270,9 +294,31 @@ export default function Studio({
               {marker}
             </div>
           </div>
-          {p.tracks.map((x) => (
+          {p.tracks.map((x, index) => (
             <div
-              className={"track " + (x === t ? "selected" : "")}
+              className={
+                "track " +
+                (x === t ? "selected" : "") +
+                (drop === index
+                  ? moving < index
+                    ? " insert-after"
+                    : " insert-before"
+                  : "")
+              }
+              onDragOver={(e) => {
+                if (moving !== null) {
+                  e.preventDefault();
+                  over(index);
+                }
+              }}
+              onDrop={(e) => {
+                if (moving !== null) {
+                  e.preventDefault();
+                  if (moving !== index) reorder(p.tracks[moving].id, index);
+                  move(null);
+                  over(null);
+                }
+              }}
               key={x.id}
               style={{ "--c": colors[x.color % colors.length] }}
             >
@@ -284,7 +330,20 @@ export default function Studio({
                   show();
                 }}
               >
-                <div className="row">
+                <div
+                  className="row track-name"
+                  draggable
+                  title="Drag up or down to reorder"
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("text/plain", x.name);
+                    e.dataTransfer.effectAllowed = "move";
+                    move(index);
+                  }}
+                  onDragEnd={() => {
+                    move(null);
+                    over(null);
+                  }}
+                >
                   <Badge t={x} />
                   <b className="cut">{x.name}</b>
                   <button
@@ -337,8 +396,38 @@ export default function Studio({
                     }}
                   >
                     <Clip t={x} p={p} c={c} />
+                    {c.label && (
+                      <span className="clip-label cut" title={c.label}>
+                        {c.label}
+                      </span>
+                    )}
                   </div>
                 ))}
+                {x.sections.map((s, i) => {
+                  const trigger = p.tracks.find((y) => y.id === s.duck);
+                  if (!trigger || s.start >= total) return null;
+                  return (
+                    <button
+                      key={i}
+                      className="duck-band"
+                      title={
+                        "Edit ducking · " +
+                        trigger.name +
+                        " · " +
+                        spanLabel(s, rate)
+                      }
+                      style={{
+                        left: pct(s.start),
+                        width: pct(Math.min(total, s.end) - s.start),
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => editDuck(x, s)}
+                    >
+                      <Volume1 size={14} />
+                      <span className="cut">{trigger.name}</span>
+                    </button>
+                  );
+                })}
                 {marker}
               </div>
             </div>

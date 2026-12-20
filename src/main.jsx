@@ -1,3 +1,6 @@
+import { Arrange, Combine, DuckEditor } from "./TrackTools";
+import { moveTrack, removeTrack } from "./tracks";
+import { detectorHz } from "./ducking";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { get, set } from "idb-keyval";
@@ -65,6 +68,9 @@ function App({ initial }) {
     [playing, run] = useState(false),
     [loop, repeat] = useState(false),
     [range, setRange] = useState(null),
+    [tool, setTool] = useState(0),
+    [editing, setEditing] = useState(null),
+    [preview, setPreview] = useState(null),
     [active, setActive] = useState(null),
     [hidden, hide] = useState(innerWidth < 950),
     [status, msg] = useState(""),
@@ -102,7 +108,7 @@ function App({ initial }) {
   const t = p.tracks.find((x) => x.id === id) || p.tracks[0],
     rate = p.bpm / p.base,
     total = length(p),
-    until = loop && range ? range[1] : total;
+    until = preview?.[1] ?? (loop && range ? range[1] : total);
   const live = useMemo(
     () =>
       !draft || before
@@ -164,7 +170,40 @@ function App({ initial }) {
   function transport() {
     playing ? run(false) : play();
   }
+  function reorder(which, index) {
+    change({ tracks: moveTrack(p.tracks, which, index) });
+  }
+  function editDuck(track, section = null) {
+    if (!section && !range) {
+      setTool(1);
+      if (innerWidth <= 950) hide(true);
+      notify(
+        "Drag across the track you want to lower, then choose Duck selection.",
+      );
+      return;
+    }
+    select(track.id);
+    run(false);
+    setActive(null);
+    setEditing(section);
+    M("Auto duck section");
+  }
+  function previewDuck(track, section, original) {
+    const from = Math.max(0, section.start - 0.5 * rate);
+    setPreview([from, Math.min(total, section.end + 0.5 * rate)]);
+    D(track);
+    B(original);
+    audio.current ??= new AudioContext();
+    audio.current.resume();
+    seek(from);
+    run(true);
+  }
   function close() {
+    if (modal === "Auto duck section") {
+      run(false);
+      setPreview(null);
+      setEditing(null);
+    }
     M("");
     D(null);
     B(false);
@@ -188,6 +227,7 @@ function App({ initial }) {
     setRange(null);
     setActive(null);
     position((time.current = 0));
+    setTool(0);
     V("Studio");
   }
   useEffect(() => {
@@ -233,7 +273,10 @@ function App({ initial }) {
         function tick() {
           const v = from + Math.max(0, ctx.currentTime - handle.when) * rate;
           if (v >= until) {
-            if (loop) seek(range?.[0] || 0);
+            if (preview) {
+              run(false);
+              seek(preview[0]);
+            } else if (loop) seek(range?.[0] || 0);
             else {
               run(false);
               seek(0);
@@ -257,13 +300,14 @@ function App({ initial }) {
       engine.current?.stop();
       engine.current = null;
     };
-  }, [playing, revision, live, loop, range, view, parts, only, alone]);
+  }, [playing, revision, live, loop, range, preview, view, parts, only, alone]);
   useEffect(() => {
     function keys(e) {
       if (e.key === "Escape") close();
       if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
       if (e.code === "Space" && !e.repeat) {
         e.preventDefault();
+        if (modal === "Auto duck section" && !preview) return;
         transport();
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !modal) {
@@ -361,6 +405,10 @@ function App({ initial }) {
     pos,
     range,
     setRange,
+    tool,
+    setTool,
+    editDuck,
+    reorder,
     active,
     setActive,
     hidden,
@@ -371,7 +419,7 @@ function App({ initial }) {
   const handle = engine.current;
   const meter =
     handle?.meters[t?.id]?.[
-      Math.floor((audio.current.currentTime - handle.when) * 60)
+      Math.floor((audio.current.currentTime - handle.when) * detectorHz)
     ];
   return (
     <>
@@ -531,6 +579,8 @@ function App({ initial }) {
                 t={t}
                 patch={patch}
                 meter={meter}
+                range={range}
+                editDuck={editDuck}
                 close={() => hide(true)}
                 effects={() => {
                   D(t);
@@ -637,7 +687,34 @@ function App({ initial }) {
                 }}
               />
             )}
-            {draft && (
+            {modal === "Auto duck section" && (
+              <DuckEditor
+                p={p}
+                t={t}
+                range={range}
+                original={editing}
+                preview={previewDuck}
+                playing={playing}
+                before={before}
+                pause={() => run(false)}
+                apply={(updated, removed) => {
+                  change({
+                    tracks: p.tracks.map((x) =>
+                      x.id === updated.id ? updated : x,
+                    ),
+                  });
+                  close();
+                  setRange(null);
+                  setActive(null);
+                  notify(
+                    removed
+                      ? "Section removed"
+                      : "Auto duck saved on " + updated.name,
+                  );
+                }}
+              />
+            )}
+            {draft && modal === "Try effects" && (
               <Effects
                 draft={draft}
                 setDraft={(x) => {
@@ -680,12 +757,38 @@ function App({ initial }) {
                 </button>
               </>
             )}
+            {modal === "Combine tracks" && t && (
+              <Combine
+                t={t}
+                p={p}
+                done={(tracks) => {
+                  change({ tracks });
+                  setParts([
+                    ...new Set(
+                      parts.map((id) =>
+                        tracks.some((x) => x.id === id) ? id : t.id,
+                      ),
+                    ),
+                  ]);
+                  setRange(null);
+                  setActive(null);
+                  close();
+                  notify("Combined onto " + t.name + " · Undo to separate");
+                }}
+              />
+            )}
             {modal === "Edit track" && t && (
               <>
                 <input
                   aria-label="Track name"
                   value={t.name}
                   onChange={(e) => patch({ name: e.target.value })}
+                />
+                <Arrange
+                  p={p}
+                  t={t}
+                  move={reorder}
+                  open={() => M("Combine tracks")}
                 />
                 <button
                   className="outline full"
@@ -709,11 +812,10 @@ function App({ initial }) {
                   className="outline full"
                   onClick={() => {
                     change({
-                      tracks: p.tracks
-                        .filter((x) => x !== t)
-                        .map((x) => (x.duck === t.id ? { ...x, duck: "" } : x)),
+                      tracks: removeTrack(p.tracks, t.id),
                     });
                     close();
+                    setRange(null);
                     setParts(parts.filter((i) => i !== t.id));
                     setActive(null);
                   }}
@@ -751,6 +853,19 @@ function App({ initial }) {
                   M silences a track. S plays it alone. Click a track name to
                   adjust its sound. Try effects lets you hear the same passage
                   before and after a change.
+                </p>
+                <h3>Make room for speech</h3>
+                <p>
+                  Choose the dotted rectangle and drag over the music. Click
+                  Duck selection, choose a voice and compare Before and After.
+                  Repeat for each intro. Click a dark green strip to make
+                  changes.
+                </p>
+                <h3>Organize your tracks</h3>
+                <p>
+                  Drag track names up or down. The three dots next to a name
+                  also let you move tracks or combine several recordings onto
+                  one line.
                 </p>
                 <h3>Take a section</h3>
                 <p>
