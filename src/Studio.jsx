@@ -1,3 +1,12 @@
+import { moveClip } from "./tracks";
+import {
+  sliceClip,
+  splitTrack,
+  dropError,
+  dropStart,
+  channelName,
+  isAudio,
+} from "./clips";
 import { useTimeline, FadeOverlay } from "./Timeline";
 import { visiblePiece, timestamp } from "./timeScale";
 import React, { useState, useRef, useEffect, memo } from "react";
@@ -47,33 +56,45 @@ const Clip = memo(function Clip({ t, p, c, offset, dur }) {
       }
       const { b, pad } = await source(t, p, c);
       if (!live) return;
-      const a = b.getChannelData(0),
-        step = (b.sampleRate * dur) / rate / w,
-        start = b.sampleRate * (pad + offset / rate);
-      // At sample scale draw the signed waveform instead of a mirrored peak.
-      if (step < 8) {
-        ctx.beginPath();
-        ctx.strokeStyle = ctx.fillStyle;
-        ctx.lineWidth = 2;
-        for (let j = Math.floor(start); j <= Math.ceil(start + w * step); j++) {
-          ctx.lineTo((j - start) / step, h * (0.5 - 0.47 * (a[j] || 0)));
+      const channels = Math.min(b.numberOfChannels, 2);
+      for (let ch = 0; ch < channels; ch++) {
+        const row = h / channels,
+          top = ch * row;
+        const a = b.getChannelData(ch),
+          step = (b.sampleRate * dur) / rate / w,
+          start = b.sampleRate * (pad + offset / rate);
+        // At sample scale draw the signed waveform instead of a mirrored peak.
+        if (step < 8) {
+          ctx.beginPath();
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.lineWidth = 2;
+          for (
+            let j = Math.floor(start);
+            j <= Math.ceil(start + w * step);
+            j++
+          ) {
+            ctx.lineTo(
+              (j - start) / step,
+              top + row * (0.5 - 0.44 * (a[j] || 0)),
+            );
+          }
+          ctx.stroke();
+          continue;
         }
-        ctx.stroke();
-        return;
+        const peaks = new Float32Array(w);
+        for (let x = 0; x < w; x++) {
+          for (let j = 0; j < step; j += Math.max(1, Math.floor(step / 140)))
+            peaks[x] = Math.max(
+              peaks[x],
+              Math.abs(a[Math.floor(start + x * step + j)] || 0),
+            );
+        }
+        const max = peaks.reduce((v, x) => Math.max(v, x), 0.001);
+        peaks.forEach((v, x) => {
+          const size = 1 + row * 0.88 * (v / max) ** 0.73;
+          ctx.fillRect(x, top + (row - size) / 2, 1, size);
+        });
       }
-      const peaks = new Float32Array(w);
-      for (let x = 0; x < w; x++) {
-        for (let j = 0; j < step; j += Math.max(1, Math.floor(step / 140)))
-          peaks[x] = Math.max(
-            peaks[x],
-            Math.abs(a[Math.floor(start + x * step + j)] || 0),
-          );
-      }
-      const max = peaks.reduce((v, x) => Math.max(v, x), 0.001);
-      peaks.forEach((v, x) => {
-        const size = 1 + h * 0.88 * (v / max) ** 0.73;
-        ctx.fillRect(x, (h - size) / 2, 1, size);
-      });
     }
     const ro = new ResizeObserver(() => draw().catch(() => {}));
     ro.observe(el);
@@ -100,6 +121,9 @@ export default function Studio({
   t,
   select,
   patch,
+  patchClip,
+  placeClip,
+  notify,
   seek,
   pos,
   range,
@@ -134,22 +158,16 @@ export default function Studio({
   function round(x) {
     return clamp(step ? Math.round(x / step) * step : x, 0, total);
   }
-  function split(x = t, at = pos) {
-    patch(
-      {
-        clips: x.clips.flatMap((c) => {
-          const d = at - c.start;
-          return d > 1e-7 && d < c.dur - 1e-7
-            ? [
-                { ...c, dur: d },
-                { ...c, start: at, offset: c.offset + d, dur: c.dur - d },
-              ]
-            : [c];
-        }),
-      },
+  function split(x = t, at = pos, index) {
+    const result = splitTrack(x, at, rate, index);
+    if (!result) return false;
+    placeClip(
+      p.tracks.map((track) => (track === x ? result.track : track)),
       x.id,
+      result.index,
     );
-    setActive(null);
+    notify("Split into two clips · Click either side to adjust it");
+    return true;
   }
   function remove() {
     const [a, b] = range || [];
@@ -159,17 +177,8 @@ export default function Studio({
         const stop = c.start + c.dur;
         if (c.start >= b || stop <= a) return [c];
         return [
-          ...(c.start < a ? [{ ...c, dur: a - c.start }] : []),
-          ...(stop > b
-            ? [
-                {
-                  ...c,
-                  start: b,
-                  offset: c.offset + b - c.start,
-                  dur: stop - b,
-                },
-              ]
-            : []),
+          ...(c.start < a ? [sliceClip(c, c.start, a, rate)] : []),
+          ...(stop > b ? [sliceClip(c, b, stop, rate)] : []),
         ];
       }),
     });
@@ -177,47 +186,114 @@ export default function Studio({
     setRange(null);
   }
   function down(e, x, i) {
+    if (e.button !== 0) return;
     const el = e.currentTarget.closest(".lane"),
-      r = el.getBoundingClientRect(),
-      at = round(left + ((e.clientX - r.x) / r.width) * span);
+      r = el.getBoundingClientRect();
+    const scroll = el.closest(".scroll");
+    const at = round(left + ((e.clientX - r.x) / r.width) * span);
     if (x) select(x.id);
     setRange(null);
     setActive(tool === 0 ? (i ?? null) : null);
     if (tool === 2 && x) {
-      split(x, at);
+      if (!split(x, at, i)) notify("Click inside a clip to split it.");
       seek(at);
       return;
     }
     const c = x?.clips[i],
-      start = e.clientX;
-    let dest = c?.start;
-    const move = (ev) => {
+      originX = e.clientX,
+      originY = e.clientY;
+    let current = null,
+      frame,
+      point;
+    function locate(ev) {
+      const target = document
+        .elementFromPoint(ev.clientX, ev.clientY)
+        ?.closest("[data-lane]")?.dataset.lane;
+      const dst = p.tracks.find((v) => v.id === target);
+      if (!dst || ev.clientX < r.left || ev.clientX > r.right)
+        return { error: "Drop inside a track to move the clip." };
+      const dx = ev.clientX - originX;
+      const raw = c.start + (dx * span) / r.width;
+      const dest =
+        Math.abs(dx) <= 4
+          ? c.start
+          : dropStart(
+              x,
+              c,
+              dst,
+              round(raw),
+              Math.max(step / 2, (4 * span) / r.width),
+            );
+      return {
+        id: x.id,
+        i,
+        target,
+        dest,
+        c,
+        error: dropError(x, c, dst, dest),
+      };
+    }
+    function scrollEdge() {
+      const bounds = scroll.getBoundingClientRect();
+      const dir =
+        point.clientY < bounds.top + 55
+          ? -1
+          : point.clientY > bounds.bottom - 22
+            ? 1
+            : 0;
+      const old = scroll.scrollTop;
+      if (dir && point.clientY > bounds.top && point.clientY < bounds.bottom)
+        scroll.scrollTop += dir * 7;
+      if (old !== scroll.scrollTop) {
+        current = locate(point);
+        D(current);
+        frame = requestAnimationFrame(scrollEdge);
+      }
+    }
+    function move(ev) {
+      if (ev.pointerId !== e.pointerId) return;
       const z = round(left + ((ev.clientX - r.x) / r.width) * span);
       if (tool === 1)
         setRange(z === at ? null : [Math.min(z, at), Math.max(z, at)]);
-      else if (c && Math.abs(ev.clientX - start) > 3) {
-        dest = round(c.start + ((ev.clientX - start) * span) / r.width);
-        D({ id: x.id, i, dest });
+      else if (
+        c &&
+        (current || Math.hypot(ev.clientX - originX, ev.clientY - originY) > 4)
+      ) {
+        point = ev;
+        current = locate(ev);
+        D(current);
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(scrollEdge);
       }
-    };
-    const up = (ev) => {
+    }
+    function finish(ev) {
+      if (ev.pointerId !== e.pointerId) return;
+      cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("pointerup", finish);
       D(null);
-      if (c && dest !== c.start)
-        patch(
-          { clips: x.clips.map((v) => (v === c ? { ...v, start: dest } : v)) },
-          x.id,
-        );
-      else if (tool === 1) {
+      if (ev.type === "pointercancel") return;
+      if (current) {
+        const drop = locate(ev);
+        if (drop.error) return notify(drop.error);
+        if (drop.dest === c.start && drop.target === x.id) return;
+        const result = moveClip(p.tracks, x.id, i, drop.target, drop.dest);
+        if (result.error) return notify(result.error);
+        placeClip(result.tracks, drop.target, result.index);
+      } else if (tool === 1) {
         const end = round(left + ((ev.clientX - r.x) / r.width) * span);
         setActive(null);
         setRange(at === end ? null : [Math.min(at, end), Math.max(at, end)]);
         seek(Math.min(at, end));
       } else seek(at);
-    };
+    }
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up, { once: true });
+    window.addEventListener("pointercancel", finish);
+    window.addEventListener("pointerup", finish);
   }
+  const preview =
+    drag?.target && visiblePiece(drag.dest, drag.dest + drag.c.dur, left, span);
   const selection = range && visiblePiece(...range, left, span);
   const marker = (
     <>
@@ -242,8 +318,11 @@ export default function Studio({
               ][i]
             }
             onClick={() => {
+              if (i === 2 && t) {
+                if (split()) return;
+                notify("Click where you want to split the clip.");
+              }
               T(i);
-              if (i === 2 && t) split();
             }}
           >
             <Icon />
@@ -257,8 +336,9 @@ export default function Studio({
           <Trash2 />
         </button>
         <Help>
-          Drag track names up or down. Click a clip to move it to another line.
-          Zoom follows the playhead or selection. At two seconds or closer, beat
+          Drag track names up or down. Click a clip for its own volume and
+          fades. Drag it vertically to keep its timing on a matching line. Zoom
+          follows the playhead or selection. At two seconds or closer, beat
           snapping switches to milliseconds. Select a range for Auto duck,
           export or cutting. Scissors split at the playhead.
         </Help>
@@ -299,7 +379,11 @@ export default function Studio({
         </select>
         {zoomBar}
         {hidden && t && (
-          <button className="open-panel" title="Track controls" onClick={show}>
+          <button
+            className="open-panel"
+            title={active != null ? "Clip controls" : "Track controls"}
+            onClick={show}
+          >
             <PanelRightOpen />
           </button>
         )}
@@ -394,12 +478,18 @@ export default function Studio({
                 >
                   <Badge t={x} />
                   <b className="cut">{x.name}</b>
+                  {isAudio(x) && (
+                    <small className="channel-label">
+                      {channelName(x.channels)}
+                    </small>
+                  )}
                   <button
                     className="push"
                     title={"Edit " + x.name}
                     onClick={(e) => {
                       e.stopPropagation();
                       select(x.id);
+                      setActive(null);
                       menu();
                     }}
                   >
@@ -424,46 +514,81 @@ export default function Studio({
                   />
                 </div>
               </div>
-              <div className="lane" onPointerDown={(e) => down(e, x)}>
+              <div
+                data-lane={x.id}
+                className={
+                  "lane" +
+                  (drag?.target === x.id
+                    ? drag.error
+                      ? " blocked-lane"
+                      : " available-lane"
+                    : "")
+                }
+                onPointerDown={(e) => down(e, x)}
+              >
+                {preview && drag.target === x.id && (
+                  <div
+                    className={"clip-drop" + (drag.error ? " invalid" : "")}
+                    style={preview.style}
+                  >
+                    <span>{drag.error || timestamp(drag.dest / rate)}</span>
+                  </div>
+                )}
                 {x.clips.map((c, i) => {
-                  const start =
-                    drag?.id === x.id && drag.i === i ? drag.dest : c.start;
+                  const start = c.start;
                   const piece = visiblePiece(start, start + c.dur, left, span);
                   if (!piece) return null;
                   return (
-                    <div
-                      key={i}
-                      className={
-                        "clip " + (x === t && active === i ? "focus" : "")
-                      }
-                      style={{
-                        ...piece.style,
-                        opacity: x.mute ? 0.4 : 1,
-                      }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        down(e, x, i);
-                      }}
-                    >
-                      <Clip
-                        t={x}
+                    <React.Fragment key={i}>
+                      <div
+                        className={
+                          "clip " + (x === t && active === i ? "focus" : "")
+                        }
+                        style={{
+                          ...piece.style,
+                          opacity:
+                            drag?.id === x.id && drag.i === i
+                              ? 0.3
+                              : x.mute
+                                ? 0.4
+                                : 1,
+                        }}
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          down(e, x, i);
+                        }}
+                      >
+                        <Clip
+                          t={x}
+                          p={p}
+                          c={c}
+                          offset={c.offset + piece.offset}
+                          dur={piece.dur}
+                        />
+                        {c.label && (
+                          <span className="clip-label cut" title={c.label}>
+                            {c.label}
+                          </span>
+                        )}
+                      </div>
+                      <FadeOverlay
                         p={p}
-                        c={c}
-                        offset={c.offset + piece.offset}
-                        dur={piece.dur}
+                        t={x}
+                        clip={c}
+                        selected={
+                          x === t && tool === 0 && active === i && !drag
+                        }
+                        patch={(values) => patchClip(i, values)}
+                        left={left}
+                        span={span}
                       />
-                      {c.label && (
-                        <span className="clip-label cut" title={c.label}>
-                          {c.label}
-                        </span>
-                      )}
-                    </div>
+                    </React.Fragment>
                   );
                 })}
                 <FadeOverlay
                   p={p}
                   t={x}
-                  selected={x === t && tool === 0}
+                  selected={x === t && tool === 0 && active == null && !drag}
                   edit={editCross}
                   patch={patch}
                   left={left}

@@ -1,3 +1,4 @@
+import { dropError, isAudio, compatibility } from "./clips.js";
 import { remapDucking } from "./ducking.js";
 
 export function moveTrack(tracks, id, index) {
@@ -27,9 +28,14 @@ export function combineTracks(tracks, destination, ids, append = false) {
   if (
     !base ||
     !donors.length ||
-    donors.some((t) => !!t.source !== !!base.source)
+    donors.some((t) => isAudio(t) !== isAudio(base))
   )
     return { error: "Choose recordings together or note tracks together." };
+  for (const donor of donors)
+    for (const c of donor.clips) {
+      const error = compatibility(donor, c, base);
+      if (error) return { error };
+    }
   const clips = base.clips.map((c) => ({ ...c, label: c.label || base.name })),
     notes = [...base.notes];
   let offset = 0,
@@ -38,7 +44,7 @@ export function combineTracks(tracks, destination, ids, append = false) {
     const first = t.clips.reduce((min, c) => Math.min(min, c.start), Infinity);
     const shift = t !== base && append ? end - first : 0;
     if (t !== base) {
-      if (!base.source)
+      if (!isAudio(base))
         for (const n of t.notes) notes.push({ ...n, at: n.at + offset });
       for (const c of t.clips) {
         const start = c.start + shift,
@@ -55,7 +61,7 @@ export function combineTracks(tracks, destination, ids, append = false) {
               "These clips overlap. Choose “Place one after another” or move the clips apart first.",
           };
         clips.push(
-          base.source
+          isAudio(base)
             ? {
                 ...c,
                 start,
@@ -96,22 +102,23 @@ export function moveClip(tracks, sourceId, index, targetId, start) {
   const src = tracks.find((t) => t.id === sourceId),
     dst = tracks.find((t) => t.id === targetId);
   const c = src?.clips[index];
-  if (!c || !dst || src === dst || !!src.source !== !!dst.source)
+  if (!src) return { error: "Choose a clip to move." };
+  const error = dropError(src, c, dst, start);
+  if (error) return { error };
+  if (src === dst) {
+    const moved = { ...c, start };
+    const clips = src.clips
+      .map((v, i) => (i === index ? moved : v))
+      .sort((a, b) => a.start - b.start);
     return {
-      error: "Move recordings to an audio line and notes to a MIDI line.",
+      tracks: tracks.map((x) => (x === src ? { ...x, clips } : x)),
+      index: clips.indexOf(moved),
     };
-  if (
-    dst.clips.some(
-      (x) => x.start < start + c.dur - 1e-7 && x.start + x.dur > start + 1e-7,
-    )
-  )
-    return {
-      error:
-        "That spot already has a clip. Choose a gap or place this clip at the end.",
-    };
+  }
   const moved = { ...c, start, label: c.label || src.name };
   let notes = dst.notes;
-  if (src.source) {
+  if (isAudio(src)) {
+    if (src.channels) moved.channels = c.channels || src.channels;
     moved.source = c.source || src.source;
     moved.sourceRate = c.sourceRate || src.sourceRate || 1;
   } else {
@@ -127,7 +134,9 @@ export function moveClip(tracks, sourceId, index, targetId, start) {
       if (b > a) notes.push({ ...n, at: offset + a - c.offset, dur: b - a });
     }
   }
+  const clips = [...dst.clips, moved].sort((a, b) => a.start - b.start);
   return {
+    index: clips.indexOf(moved),
     tracks: tracks.map((t) =>
       t === src
         ? { ...src, clips: src.clips.filter((_, i) => i !== index) }
@@ -135,7 +144,7 @@ export function moveClip(tracks, sourceId, index, targetId, start) {
           ? {
               ...dst,
               notes,
-              clips: [...dst.clips, moved].sort((a, b) => a.start - b.start),
+              clips,
             }
           : t,
     ),

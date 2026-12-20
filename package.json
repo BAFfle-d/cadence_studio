@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "standalone": "node standalone.js",
-    "test": "node src/music.test.js && node src/tracks.test.js && node src/fades.test.js",
+    "test": "node src/music.test.js && node src/tracks.test.js && node src/fades.test.js && node src/clips.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

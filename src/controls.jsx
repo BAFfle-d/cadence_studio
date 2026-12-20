@@ -1,3 +1,4 @@
+import { clipEdge } from "./clips";
 import { end } from "./music";
 import { firstClip, transitions } from "./fades";
 import { timestamp } from "./timeScale";
@@ -162,77 +163,111 @@ export function Inspector({
   editDuck,
   editCross,
   zoomFade,
+  active,
+  patchClip,
+  clearClip,
 }) {
+  const clip = t.clips[active];
+  const rate = p.bpm / p.base;
   const change = (k) => (v) => patch({ [k]: v });
   const others = p.tracks.filter((x) => x.id !== t.id);
   return (
     <aside className="card">
       <section className="row">
         <SlidersHorizontal size={18} />
-        <b>Track controls</b>
+        <b>{clip ? "Clip controls" : "Track controls"}</b>
         <button className="push" title="Hide track controls" onClick={close}>
           <PanelRightClose />
         </button>
       </section>
-      <section>
-        <div className="row">
-          <Badge t={t} />
-          <b className="cut">{t.name}</b>
-          <button
-            className="push"
-            title="Reset track controls"
-            onClick={() => patch(settings)}
-          >
-            <RotateCcw size={15} />
-          </button>
-        </div>
-        <Field
-          label="Volume"
-          help="Sets how loud this track is in the mix."
-          value={t.vol}
-          on={change("vol")}
-        />
-        <Field
-          label="Pan"
-          help="Move this sound toward the left or right headphone. Zero puts it in the middle."
-          min={-100}
-          value={t.pan}
-          on={change("pan")}
-          unit={t.pan < 0 ? " L" : t.pan > 0 ? " R" : " · Center"}
-        />
-      </section>
-      <section>
-        <div className="row">
-          <b>Sound</b>
-          <Help>
-            Try a change, listen to both versions and keep the one you like.
-          </Help>
-          <button className="push tint" onClick={effects}>
-            <Sparkles size={15} />
-            Try effects
-          </button>
-        </div>
-        <div className="dials">
-          {fields.slice(0, 2).map(([k, label, help, min = 0]) => (
-            <div key={k}>
-              <div
-                className="dial"
-                style={{ "--arc": (270 * (t[k] - min)) / (100 - min) + "deg" }}
+      {clip ? (
+        <section className="clip-controls">
+          <div className="row">
+            <Badge t={t} />
+            <b className="cut">{clip.label || t.name}</b>
+            <small className="push">Clip {active + 1}</small>
+          </div>
+          <p>
+            {timestamp(clip.start / rate)} –{" "}
+            {timestamp((clip.start + clip.dur) / rate)}
+          </p>
+          <Field
+            label="Clip volume"
+            help="Adjust just this clip. At 100% it plays at the track’s normal level."
+            value={clip.gain ?? 100}
+            on={(gain) => patchClip(active, { gain })}
+          />
+        </section>
+      ) : (
+        <>
+          <section>
+            <div className="row">
+              <Badge t={t} />
+              <b className="cut">{t.name}</b>
+              <button
+                className="push"
+                title="Reset track controls"
+                onClick={() => patch(settings)}
               >
-                <span>
-                  {t[k]}
-                  {k === "room" ? "%" : ""}
-                </span>
-                <Slider min={min} label={label} value={t[k]} on={change(k)} />
-              </div>
-              {label} <Help>{help}</Help>
+                <RotateCcw size={15} />
+              </button>
             </div>
-          ))}
-        </div>
-      </section>
+            <Field
+              label="Volume"
+              help="Sets how loud this track is in the mix."
+              value={t.vol}
+              on={change("vol")}
+            />
+            <Field
+              label="Pan"
+              help="Move this sound toward the left or right headphone. Zero puts it in the middle."
+              min={-100}
+              value={t.pan}
+              on={change("pan")}
+              unit={t.pan < 0 ? " L" : t.pan > 0 ? " R" : " · Center"}
+            />
+          </section>
+          <section>
+            <div className="row">
+              <b>Sound</b>
+              <Help>
+                Try a change, listen to both versions and keep the one you like.
+              </Help>
+              <button className="push tint" onClick={effects}>
+                <Sparkles size={15} />
+                Try effects
+              </button>
+            </div>
+            <div className="dials">
+              {fields.slice(0, 2).map(([k, label, help, min = 0]) => (
+                <div key={k}>
+                  <div
+                    className="dial"
+                    style={{
+                      "--arc": (270 * (t[k] - min)) / (100 - min) + "deg",
+                    }}
+                  >
+                    <span>
+                      {t[k]}
+                      {k === "room" ? "%" : ""}
+                    </span>
+                    <Slider
+                      min={min}
+                      label={label}
+                      value={t[k]}
+                      on={change(k)}
+                    />
+                  </div>
+                  {label} <Help>{help}</Help>
+                </div>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
       <section>
         <div className="row">
-          <b>Fades</b>
+          <b>{clip ? "Clip fades" : "Track fades"}</b>
           <Help>
             Type a length in milliseconds. 1,000 ms is one second. Use the
             magnifier to see a fade up close. Drag the white handle on the
@@ -249,8 +284,14 @@ export function Inspector({
         </div>
         {["fadeIn", "fadeOut"].map((k, i) => {
           const label = i ? "Fade out" : "Fade in",
-            ms = Math.round(1000 * t[k]);
-          const update = (v) => change(k)(Math.max(0, Math.round(v)) / 1000);
+            duration = clip ? clipEdge(clip, k, rate) : t[k],
+            ms = Math.round(1000 * duration);
+          const update = (v) => {
+            const value = Math.max(0, Math.round(v)) / 1000;
+            if (clip)
+              patchClip(active, { [k]: Math.min(value, clip.dur / rate) });
+            else change(k)(value);
+          };
           return (
             <div className="row fade" key={k}>
               {label}
@@ -259,7 +300,15 @@ export function Inspector({
                 disabled={!t.clips.length}
                 title={"Zoom to " + label.toLowerCase()}
                 onClick={() =>
-                  zoomFade(i ? end(t) : firstClip(t), t[k], i ? -1 : 1)
+                  zoomFade(
+                    clip
+                      ? clip.start + (i ? clip.dur : 0)
+                      : i
+                        ? end(t)
+                        : firstClip(t),
+                    duration,
+                    i ? -1 : 1,
+                  )
                 }
               >
                 <ZoomIn size={15} />
@@ -293,113 +342,128 @@ export function Inspector({
             </div>
           );
         })}
-        {transitions(p, t.id).map((f) => (
-          <button
-            key={f.start}
-            className="duck-link"
-            onClick={() => editCross(f)}
-          >
-            <span className="cut">
-              {f.from === t.id ? "To " : "From "}
-              {
-                p.tracks.find((x) => x.id === (f.from === t.id ? f.to : f.from))
-                  ?.name
-              }
-            </span>
-            <span>
-              {timestamp((f.start * p.base) / p.bpm)} –{" "}
-              {timestamp((f.end * p.base) / p.bpm)}
-            </span>
-          </button>
-        ))}
-      </section>
-      <section>
-        <div className="row">
-          <b>Auto duck</b>
-          <Help deep="Cadence listens before the other track’s volume slider, even if you export just this track. Each section stays at its position on the timeline.">
-            Make space for a voice. Select part of this track, then choose which
-            voice turns it down there.
-          </Help>
-          <button
-            className="push tint"
-            disabled={!others.length}
-            onClick={() => editDuck(t)}
-          >
-            {range ? (
-              "Duck selection"
-            ) : (
-              <>
-                <Plus size={14} />
-                Add section
-              </>
-            )}
-          </button>
-        </div>
-        {t.sections.map((s, i) => (
-          <button
-            key={i}
-            className="duck-link"
-            title="Edit auto duck section"
-            onClick={() => editDuck(t, s)}
-          >
-            <span className="cut">
-              {others.find((x) => x.id === s.duck)?.name}
-            </span>
-            <span>{spanLabel(s, p.bpm / p.base)}</span>
-          </button>
-        ))}
-        {!t.sections.length && (
-          <div className="row whole">
-            Whole track
+        {!clip &&
+          transitions(p, t.id).map((f) => (
             <button
-              className={"push toggle " + (t.duck ? "on" : "")}
-              disabled={!others.length}
-              aria-label="Auto duck whole track"
-              aria-pressed={!!t.duck}
-              onClick={() => change("duck")(t.duck ? "" : others[0].id)}
+              key={f.start}
+              className="duck-link"
+              onClick={() => editCross(f)}
             >
-              <i />
+              <span className="cut">
+                {f.from === t.id ? "To " : "From "}
+                {
+                  p.tracks.find(
+                    (x) => x.id === (f.from === t.id ? f.to : f.from),
+                  )?.name
+                }
+              </span>
+              <span>
+                {timestamp((f.start * p.base) / p.bpm)} –{" "}
+                {timestamp((f.end * p.base) / p.bpm)}
+              </span>
+            </button>
+          ))}
+      </section>
+      {clip ? (
+        <section>
+          <button className="outline whole-line" onClick={clearClip}>
+            <SlidersHorizontal size={15} />
+            Track controls
+          </button>
+          <p>
+            These fades and volume affect only this clip. Pan, effects,
+            crossfades and ducking are shared by the track.
+          </p>
+        </section>
+      ) : (
+        <section>
+          <div className="row">
+            <b>Auto duck</b>
+            <Help deep="Cadence listens before the other track’s volume slider, even if you export just this track. Each section stays at its position on the timeline.">
+              Make space for a voice. Select part of this track, then choose
+              which voice turns it down there.
+            </Help>
+            <button
+              className="push tint"
+              disabled={!others.length}
+              onClick={() => editDuck(t)}
+            >
+              {range ? (
+                "Duck selection"
+              ) : (
+                <>
+                  <Plus size={14} />
+                  Add section
+                </>
+              )}
             </button>
           </div>
-        )}
-        {t.duck && (
-          <>
-            <p>Turn down when this plays</p>
-            <select
-              value={t.duck}
-              onChange={(e) => change("duck")(e.target.value)}
+          {t.sections.map((s, i) => (
+            <button
+              key={i}
+              className="duck-link"
+              title="Edit auto duck section"
+              onClick={() => editDuck(t, s)}
             >
-              {others.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.name}
-                </option>
-              ))}
-            </select>
-            <Field
-              label="Reduce by"
-              value={t.depth}
-              on={change("depth")}
-              help="At 50%, a strong sound cuts this track’s level in half."
-            />
-            <Field
-              label="Return time"
-              value={t.recovery}
-              on={change("recovery")}
-              min={0.05}
-              max={2}
-              step={0.05}
-              unit=" s"
-              help="How long it takes to come back to full volume."
-            />
-          </>
-        )}
-        {(t.duck || t.sections.length > 0) && (
-          <>
-            <p>Current level</p>
-            <meter value={meter ?? t.vol / 100} max="1" />
-          </>
-        )}
-      </section>
+              <span className="cut">
+                {others.find((x) => x.id === s.duck)?.name}
+              </span>
+              <span>{spanLabel(s, p.bpm / p.base)}</span>
+            </button>
+          ))}
+          {!t.sections.length && (
+            <div className="row whole">
+              Whole track
+              <button
+                className={"push toggle " + (t.duck ? "on" : "")}
+                disabled={!others.length}
+                aria-label="Auto duck whole track"
+                aria-pressed={!!t.duck}
+                onClick={() => change("duck")(t.duck ? "" : others[0].id)}
+              >
+                <i />
+              </button>
+            </div>
+          )}
+          {t.duck && (
+            <>
+              <p>Turn down when this plays</p>
+              <select
+                value={t.duck}
+                onChange={(e) => change("duck")(e.target.value)}
+              >
+                {others.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+              </select>
+              <Field
+                label="Reduce by"
+                value={t.depth}
+                on={change("depth")}
+                help="At 50%, a strong sound cuts this track’s level in half."
+              />
+              <Field
+                label="Return time"
+                value={t.recovery}
+                on={change("recovery")}
+                min={0.05}
+                max={2}
+                step={0.05}
+                unit=" s"
+                help="How long it takes to come back to full volume."
+              />
+            </>
+          )}
+          {(t.duck || t.sections.length > 0) && (
+            <>
+              <p>Current level</p>
+              <meter value={meter ?? t.vol / 100} max="1" />
+            </>
+          )}
+        </section>
+      )}
     </aside>
   );
 }

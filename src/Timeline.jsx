@@ -1,3 +1,4 @@
+import { clipEdge, clipPoints } from "./clips";
 import React, { useRef, useEffect, useState } from "react";
 import {
   ChevronLeft,
@@ -138,11 +139,24 @@ export function useTimeline({ pos, total, rate, range, playing, focus }) {
   return { ref, zoomBar, navigator, wheel, span, left, ticks, tick, width };
 }
 
-export function FadeOverlay({ p, t, left, span, selected, edit, patch }) {
+export function FadeOverlay({ p, t, left, span, selected, edit, patch, clip }) {
   const rate = p.bpm / p.base;
-  const list = transitions(p, t.id);
+  const list = clip ? [] : transitions(p, t.id);
   const [drag, setDrag] = useState(null);
-  const track = drag ? { ...t, [drag.key]: drag.duration } : t;
+  const current =
+    clip && drag
+      ? { ...clip, [drag.key]: drag.duration, [drag.key + "Trim"]: 0 }
+      : clip;
+  const track = clip
+    ? {
+        ...t,
+        clips: [current],
+        fadeIn: clipEdge(current, "fadeIn", rate),
+        fadeOut: clipEdge(current, "fadeOut", rate),
+      }
+    : drag
+      ? { ...t, [drag.key]: drag.duration }
+      : t;
   if (!track.clips.length) return null;
   const first = firstClip(track),
     last = end(track);
@@ -199,38 +213,55 @@ export function FadeOverlay({ p, t, left, span, selected, edit, patch }) {
         time >= Math.max(left, first) && time <= Math.min(last, left + span),
     )
     .sort((a, b) => a - b);
-  const line = points
-    .map(
-      (time) =>
-        x(time) +
-        "," +
-        (91 -
-          82 *
-            edgeLevel(track, rate, time) *
-            transitionLevel(list, t.id, time)),
-    )
-    .join(" ");
+  const line = clip
+    ? clipPoints(
+        current,
+        rate,
+        Math.max(left, first),
+        Math.min(left + span, last),
+      )
+        .map(([time, value]) => x(time) + "," + (91 - 82 * value))
+        .join(" ")
+    : points
+        .map(
+          (time) =>
+            x(time) +
+            "," +
+            (91 -
+              82 *
+                edgeLevel(track, rate, time) *
+                transitionLevel(list, t.id, time)),
+        )
+        .join(" ");
   return (
     <>
-      {line && !!(list.length || track.fadeIn || track.fadeOut) && (
-        <svg
-          className="fade-overlay"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-        >
-          <polygon
-            points={x(points[0]) + ",9 " + line + " " + x(points.at(-1)) + ",9"}
-            fill="rgba(255,255,255,.65)"
-          />
-          <polyline
-            points={line}
-            fill="none"
-            stroke="#173c45"
-            strokeWidth="2"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
-      )}
+      {line &&
+        !!(
+          list.length ||
+          track.fadeIn ||
+          track.fadeOut ||
+          (clip?.gain ?? 100) !== 100
+        ) && (
+          <svg
+            className="fade-overlay"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+          >
+            <polygon
+              points={
+                x(points[0]) + ",9 " + line + " " + x(points.at(-1)) + ",9"
+              }
+              fill="rgba(255,255,255,.65)"
+            />
+            <polyline
+              points={line}
+              fill="none"
+              stroke="#173c45"
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        )}
       {selected &&
         handles.map((h) => {
           const at = h.edge + h.sign * rate * track[h.key],
@@ -239,9 +270,14 @@ export function FadeOverlay({ p, t, left, span, selected, edit, patch }) {
           return (
             <div
               key={h.key}
-              className="fade-handle"
+              className={"fade-handle" + (clip ? " clip-handle" : "")}
               title={"Drag to change " + h.name.toLowerCase()}
-              style={{ left: "clamp(7px," + pct + "%,calc(100% - 7px))" }}
+              style={{
+                left: "clamp(7px," + pct + "%,calc(100% - 7px))",
+                top: clip
+                  ? 91 - (82 * (current.gain ?? 100)) / 100 + "%"
+                  : undefined,
+              }}
               onPointerDown={(e) => down(e, h)}
             >
               {drag?.key === h.key && (

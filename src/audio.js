@@ -1,3 +1,4 @@
+import { clipLevel, clipPoints } from "./clips.js";
 import {
   transitions,
   fadePoints,
@@ -20,6 +21,7 @@ export async function audioTrack(blob, name, start, rate, color) {
   t.source = crypto.randomUUID();
   blobs.set(t.source, blob);
   const b = await decode(t);
+  t.channels = b.numberOfChannels;
   t.clips = [{ start, offset: 0, dur: b.duration * rate }];
   t.sourceRate = rate;
   await set(t.source, blob).catch(() => {});
@@ -40,6 +42,24 @@ async function decode(t) {
     originals.set(t.source, b);
   }
   return originals.get(t.source);
+}
+// Older project copies did not store channel counts. Read them from the
+// original file, before any panning or stereo output processing.
+export async function restoreChannels(project) {
+  if (typeof OfflineAudioContext === "undefined") return project;
+  for (const t of project.tracks) {
+    for (const item of [t, ...t.clips]) {
+      if (!item.source || item.channels) continue;
+      try {
+        item.channels = (
+          await decode({ source: item.source, name: t.name })
+        ).numberOfChannels;
+      } catch {
+        /* Playback reports missing or unsupported files. */
+      }
+    }
+  }
+  return project;
 }
 function synth(t, p, rate) {
   const duration =
@@ -157,7 +177,10 @@ function peaks(t, buffers, rate, duration) {
       const a = b.getChannelData(ch);
       for (let j = 0; j < frames && j + start < a.length; j += 5) {
         const i = Math.floor((c.start / rate + j / sr) * detectorHz);
-        out[i] = Math.max(out[i], Math.abs(a[start + j]));
+        out[i] = Math.max(
+          out[i],
+          Math.abs(a[start + j]) * clipLevel(c, (j / sr) * rate, rate),
+        );
       }
     }
   }
@@ -303,7 +326,16 @@ export async function mix(ctx, p, from, to, ids, offline = false) {
       const { b, pad } = buffers.get(t.id).get(c);
       const node = ctx.createBufferSource();
       node.buffer = b;
-      node.connect(input);
+      if (c.fadeIn || c.fadeOut || c.gain != null) {
+        const points = clipPoints(c, rate, start, stop);
+        scheduleGain(
+          ctx,
+          node,
+          points,
+          rate,
+          when + (start - from) / rate,
+        ).connect(input);
+      } else node.connect(input);
       node.start(
         when + (start - from) / rate,
         pad + (c.offset + start - c.start) / rate,

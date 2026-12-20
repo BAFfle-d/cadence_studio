@@ -1,3 +1,4 @@
+import { isAudio } from "./clips.js";
 import { remapDucking } from "./ducking.js";
 import tone from "@tonejs/midi/build/Midi.js";
 import { writeMidi, parseMidi } from "midi-file";
@@ -12,7 +13,7 @@ import {
   settings,
   clamp,
 } from "./music.js";
-import { blobs } from "./audio.js";
+import { blobs, restoreChannels } from "./audio.js";
 export function download(data, name) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([data]));
@@ -66,7 +67,7 @@ export async function openProject(data) {
   p.crossfades = (p.crossfades || [])
     .filter((f) => ids.has(f.from) && ids.has(f.to))
     .map((f) => ({ ...f, from: ids.get(f.from), to: ids.get(f.to) }));
-  return p;
+  return restoreChannels(p);
 }
 export function importMidi(data, p) {
   const midi = new tone.Midi(data),
@@ -149,7 +150,7 @@ export function midiFile(p, from, to, ids) {
       { deltaTime: 0, type: "endOfTrack" },
     ],
   ];
-  for (const t of p.tracks.filter((t) => ids.includes(t.id) && !t.source)) {
+  for (const t of p.tracks.filter((t) => ids.includes(t.id) && !isAudio(t))) {
     const channel =
       t.kind === "drums"
         ? 9

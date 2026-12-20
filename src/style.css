@@ -1440,3 +1440,90 @@ p {
 [role="status"] {
   pointer-events: none;
 }
+.empty-lines button {
+  flex: 1;
+}
+.clip-controls p,
+.clip-controls + section + section p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.clip-controls small,
+.channel-label {
+  white-space: nowrap;
+}
+.channel-label {
+  font-size: 10px;
+  font-weight: 650;
+  color: #56646a;
+  background: #edf1f2;
+  padding: 2px 5px;
+}
+.selected .channel-label,
+.clip-controls small {
+  color: var(--green);
+  background: var(--mint);
+}
+.whole-line {
+  width: 100%;
+}
+.clip.focus {
+  outline: 2px solid #126158;
+  outline-offset: -2px;
+  box-shadow:
+    0 0 0 1px white,
+    0 0 0 3px #12847524;
+}
+.clip-handle {
+  border-radius: 50%;
+  border-color: #093d38;
+  z-index: 3;
+}
+.clip-drop {
+  position: absolute;
+  top: 8%;
+  height: 84%;
+  border: 2px dashed var(--green);
+  border-radius: 7px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  pointer-events: none;
+  z-index: 4;
+  background: #adf5dd96;
+  min-width: 3px;
+}
+.clip-drop span {
+  border-radius: 6px;
+  background: #125b50;
+  color: white;
+  padding: 5px 9px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+.available-lane {
+  background-color: #e9faf4;
+}
+.blocked-lane {
+  background-color: #fff1ed;
+}
+.clip-drop.invalid {
+  border-color: #b94424;
+  background: #ffe0d599;
+}
+.clip-drop.invalid span {
+  background: #97371d;
+}
+@media (max-width: 580px) {
+  .channel-label {
+    font-size: 9px;
+    padding: 1px 3px;
+  }
+  .track-name {
+    gap: 3px;
+  }
+  .empty-lines button {
+    padding: 7px;
+  }
+}

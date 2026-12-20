@@ -1,3 +1,4 @@
+import { isAudio, channelName } from "./clips.js";
 import { Crossfade, MoveClip } from "./Crossfade";
 import { timestamp } from "./timeScale";
 import { Arrange, Combine, DuckEditor } from "./TrackTools";
@@ -39,7 +40,7 @@ import {
   pitch,
   settings,
 } from "./music";
-import { mix, wav, audioTrack, audible } from "./audio";
+import { mix, wav, audioTrack, audible, restoreChannels } from "./audio";
 import { save, download, openProject, importMidi, midiFile } from "./files";
 import {
   Help,
@@ -63,7 +64,7 @@ const backup = "cadence-rebuilt-v1";
 function App({ initial }) {
   // The transport clock stays in original project seconds even when tempo changes.
   const [p, P] = useState(initial),
-    [id, select] = useState(p.tracks[0]?.id),
+    [id, setId] = useState(p.tracks[0]?.id),
     [view, V] = useState("Studio"),
     [modal, M] = useState(""),
     [pos, position] = useState(p.name === "Morning Light" ? 8 : 0),
@@ -151,17 +152,63 @@ function App({ initial }) {
     }
     P(next);
   }
+  function select(which) {
+    if (which !== id) setActive(null);
+    setId(which);
+  }
+  function patchClip(index, values) {
+    if (!t.clips[index]) return;
+    const next = { ...t.clips[index], ...values };
+    for (const edge of ["fadeIn", "fadeOut"])
+      if (edge in values) delete next[edge + "Trim"];
+    const clips = t.clips.map((c, i) => (i === index ? next : c));
+    change(
+      { tracks: p.tracks.map((x) => (x === t ? { ...t, clips } : x)) },
+      t.id + "-clip-" + index + "-" + Object.keys(values).join(),
+    );
+  }
+  function placeClip(tracks, which, index) {
+    change({ tracks });
+    select(which);
+    setActive(index);
+    setRange(null);
+    setTool(0);
+  }
+  function addLine(channels) {
+    const name = channelName(channels) + " " + (p.tracks.length + 1);
+    const line = { ...track(name, "audio", p.tracks.length % 6), channels };
+    const tracks = [...p.tracks];
+    tracks.splice(p.tracks.indexOf(t) + 1, 0, line);
+    placeClip(tracks, line.id, null);
+    close();
+    V("Studio");
+    notify(
+      "Drag a " + channelName(channels).toLowerCase() + " clip onto " + name,
+    );
+  }
   function patch(o, which = t.id) {
     change(
       { tracks: p.tracks.map((x) => (x.id === which ? { ...x, ...o } : x)) },
-      which + Object.keys(o).join(),
+      o.clips ? null : which + Object.keys(o).join(),
     );
   }
   function undo(redo = false) {
     const [a, b] = redo ? [future, history] : [history, future];
     if (!a.current.length) return;
     b.current.push(p);
-    P(a.current.pop());
+    const restored = a.current.pop();
+    const previous = restored.tracks.find((x) => x.id === t?.id)?.clips[active];
+    const selected = t?.clips[active];
+    if (
+      !previous ||
+      !selected ||
+      previous.start !== selected.start ||
+      previous.dur !== selected.dur ||
+      previous.offset !== selected.offset ||
+      previous.source !== selected.source
+    )
+      setActive(null);
+    P(restored);
     notify(
       redo
         ? "Redid the last change"
@@ -169,7 +216,6 @@ function App({ initial }) {
     );
     last.current = {};
     setRange(null);
-    setActive(null);
   }
   function seek(v) {
     position((time.current = clamp(v, 0, total)));
@@ -454,6 +500,9 @@ function App({ initial }) {
     t,
     select,
     patch,
+    patchClip,
+    placeClip,
+    notify,
     seek,
     pos,
     range,
@@ -638,6 +687,9 @@ function App({ initial }) {
                 p={p}
                 t={t}
                 patch={patch}
+                active={active}
+                patchClip={patchClip}
+                clearClip={() => setActive(null)}
                 meter={meter}
                 range={range}
                 editDuck={editDuck}
@@ -785,10 +837,8 @@ function App({ initial }) {
                 p={p}
                 t={t}
                 index={active}
-                apply={(tracks, id) => {
-                  change({ tracks });
-                  select(id);
-                  setActive(null);
+                apply={(tracks, id, index) => {
+                  placeClip(tracks, id, index);
                   close();
                   notify("Moved one clip · Undo to move it back");
                 }}
@@ -844,6 +894,19 @@ function App({ initial }) {
             )}
             {modal === "Add track" && (
               <>
+                <p>Start with an empty line for clips you want to move.</p>
+                <div className="row empty-lines">
+                  {[1, 2].map((n) => (
+                    <button
+                      key={n}
+                      className="outline"
+                      onClick={() => addLine(n)}
+                    >
+                      <Plus size={15} />
+                      Empty {channelName(n).toLowerCase()}
+                    </button>
+                  ))}
+                </div>
                 <button
                   className="outline full"
                   onClick={() => input.current.click()}
@@ -967,6 +1030,12 @@ function App({ initial }) {
                   Duck selection, choose a voice and compare Before and After.
                   Repeat for each intro. Click a dark green strip to make
                   changes.
+                </p>
+                <h3>Edit a single clip</h3>
+                <p>
+                  Set the playhead, then click the scissors. Click either half
+                  to change its volume or fades. Drag it to a gap on a matching
+                  track. Click the track name to return to the shared controls.
                 </p>
                 <h3>Organize your tracks</h3>
                 <p>
@@ -1101,7 +1170,7 @@ function ExportPanel({ p, range, close, error }) {
     [a, A] = useState(range ? range[0] / rate : 0),
     [b, B] = useState(range ? range[1] / rate : total),
     [busy, S] = useState(false);
-  const tracks = p.tracks.filter((x) => format === "WAV" || !x.source);
+  const tracks = p.tracks.filter((x) => format === "WAV" || !isAudio(x));
   async function go() {
     S(true);
     try {
@@ -1190,6 +1259,7 @@ async function boot() {
       notes: [],
       ...t,
     }));
+  if (initial?.tracks) await restoreChannels(initial);
   createRoot(document.getElementById("root")).render(
     <App initial={initial || demo()} />,
   );

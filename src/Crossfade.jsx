@@ -1,3 +1,4 @@
+import { isAudio, compatibility, clipChannels, channelName } from "./clips";
 import React, { useState } from "react";
 import { ArrowRight, Play, Pause, Trash2 } from "lucide-react";
 import {
@@ -255,13 +256,19 @@ export function Crossfade({
   );
 }
 export function MoveClip({ p, t, index, apply }) {
-  const options = p.tracks.filter((x) => x !== t && !!x.source === !!t.source);
+  const options = p.tracks.filter(
+    (x) => x !== t && !compatibility(t, t.clips[index], x),
+  );
   const [id, S] = useState(options[0]?.id);
   const [append, A] = useState(false);
   if (!options.length)
     return (
       <p>
-        Add another {t.source ? "audio" : "MIDI"} track to move this clip to.
+        Add another{" "}
+        {isAudio(t)
+          ? channelName(clipChannels(t, t.clips[index])).toLowerCase()
+          : "MIDI"}{" "}
+        track to move this clip to.
       </p>
     );
   const dst = options.find((x) => x.id === id);
@@ -315,7 +322,7 @@ export function MoveClip({ p, t, index, apply }) {
       <button
         disabled={!!result.error}
         className="primary full"
-        onClick={() => apply(result.tracks, id)}
+        onClick={() => apply(result.tracks, id, result.index)}
       >
         Move clip
       </button>

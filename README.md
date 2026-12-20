@@ -45,6 +45,14 @@ Use **Undo** and **Redo** in the top bar or press Ctrl/Command + Z and Ctrl/Comm
 
 Sections on a track cannot overlap. The music returns to its usual level outside them. Applying the first section replaces whole-track ducking for that track. A voice still triggers the effect when you export just the music to WAV.
 
+## Give each side of a cut its own fades
+
+1. Place the playhead inside a clip and click the scissors. If the playhead is outside the clip, click the scissors and then click the cut point. Cadence returns to the arrow tool and selects the right side.
+2. Click the left piece and adjust **Clip fades → Fade out**. Click the right piece and set **Fade in**. Each clip has its own volume and two round fade handles. This works on earlier splits too.
+3. Drag a piece into an empty gap on a matching line. Green means it fits. Red means the space is occupied or the track type differs. Drag straight up or down to keep the timing, or sideways to change it. Use **Add track → Empty mono** or **Empty stereo** to make room.
+
+Each piece retains its source audio, edits and channel count. Stereo stays together as a pair. Select the track name for shared mixer settings, effects, track fades, crossfades and ducking. Moving a clip changes which track supplies those settings.
+
 ## Organize dialogue
 
 Drag a track name up or down, or use **… → Move up / Move down**. To move just one spoken line, select its clip with the arrow tool and click **Move clip**. Pick a destination and keep its start time or place it at the end.
@@ -54,7 +62,7 @@ To put several recordings on one line, open **… → Combine tracks** on the li
 - **Keep timing** preserves the original start times and gaps. Use it for lines that take turns.
 - **Place one after another** appends each selected track in track order, keeping gaps inside it. Use it when several recordings start at zero.
 
-Each clip keeps its original label and can still be moved independently. They share the destination track’s settings, and any music that followed those voices for ducking now follows the combined line. Undo separates them again. Combine recordings with recordings, or MIDI parts with MIDI parts. Combined MIDI parts use the destination instrument.
+Each clip keeps its original label and can still be moved independently. They share the destination track’s settings, and any music that followed those voices for ducking now follows the combined line. Undo separates them again. Combine mono recordings with mono, stereo with stereo, and MIDI parts with MIDI parts. Combined MIDI parts use the destination instrument.
 
 ## Keep a copy of your work
 
@@ -85,4 +93,4 @@ npm run build
 npm run standalone
 ```
 
-The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips, section ducking, track order, crossfades, millisecond zoom, single-clip moves and project backups. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.
+The test suite checks transposition, mode changes, drum pitch, clip timing, exported keys and MIDI lyric round trips, section ducking, track order, crossfades, millisecond zoom, independent clip fades, channel matching, single-clip moves and project backups. See [third-party notices](THIRD_PARTY.txt) for dependency licenses.

@@ -1,3 +1,4 @@
+import { isAudio, compatibility, channelName } from "./clips";
 import React, { useState } from "react";
 import { ArrowDown, ArrowUp, Play, Pause, Trash2 } from "lucide-react";
 import { Field } from "./controls";
@@ -37,7 +38,11 @@ export function Combine({ p, t, done }) {
   const [ids, choose] = useState([]),
     [append, order] = useState(false);
   const options = p.tracks.filter(
-    (x) => x !== t && !!x.source === !!t.source && x.clips.length,
+    (x) =>
+      x !== t &&
+      isAudio(x) === isAudio(t) &&
+      x.clips.length &&
+      !x.clips.some((c) => compatibility(x, c, t)),
   );
   const result = combineTracks(p.tracks, t.id, ids, append);
   return (
@@ -45,12 +50,15 @@ export function Combine({ p, t, done }) {
       <p>
         Bring clips onto <b>{t.name}</b>. Each clip stays movable. All clips
         will use this track’s volume, fades, effects and ducking
-        {t.source ? "" : " and play with its instrument"}.
+        {isAudio(t) ? "" : " and play with its instrument"}.
       </p>
       {!options.length ? (
         <p>
-          Add another {t.source ? "recording" : "note track"} to combine.
-          Recordings and MIDI notes stay on separate lines.
+          Add another{" "}
+          {isAudio(t)
+            ? channelName(t.channels).toLowerCase() + " recording"
+            : "note track"}{" "}
+          to combine. Recordings and MIDI notes stay on separate lines.
         </p>
       ) : (
         <>
