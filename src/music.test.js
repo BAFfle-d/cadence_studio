@@ -35,3 +35,36 @@ test("arrangement and clipping", () => {
     [{ index: 0, m: 65, at: 1, dur: 2 }],
   );
 });
+import { midiFile, importMidi } from "./files.js";
+import { empty } from "./music.js";
+test("MIDI export keeps only selected tracks, clipped time and syllables in the new key", () => {
+  const q = { ...p, shift: -5, flip: true, bpm: 120 };
+  const data = midiFile(q, 1.25, 2.5, [q.tracks[0].id]);
+  const song = importMidi(data, empty());
+  assert.equal(song.tracks.length, 1);
+  assert.equal(song.root, 7);
+  assert.equal(song.minor, true);
+  assert.equal(song.bpm, 120);
+  assert.deepEqual(
+    song.tracks[0].notes.map((n) => [n.at, n.m, n.word]),
+    [
+      [0, 62, "When"],
+      [0.5, 63, "the"],
+      [0.75, 65, "morn"],
+    ],
+  );
+});
+test("every key produces the expected exported triad and key signature", () => {
+  for (let shift = -12; shift <= 12; shift++)
+    for (const flip of [false, true]) {
+      const q = { ...p, shift, flip };
+      const data = midiFile(q, 0, 0.2, [p.tracks[1].id]);
+      const song = importMidi(data, empty());
+      assert.equal(song.root, (shift + 12) % 12);
+      assert.equal(song.minor, flip);
+      assert.deepEqual(
+        song.tracks[0].notes.map((n) => n.m),
+        [48, 55, 60, flip ? 63 : 64, 67].map((m) => m + shift),
+      );
+    }
+});

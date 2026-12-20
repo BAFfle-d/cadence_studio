@@ -28,6 +28,7 @@ export async function save(p) {
       );
   download(zipSync(files), p.name + ".cadence");
 }
+// Give restored recordings fresh IDs so an older backup cannot replace another take.
 export async function openProject(data) {
   const files = unzipSync(data);
   const p = JSON.parse(strFromU8(files["project.json"]));

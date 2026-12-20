@@ -3,3 +3,11 @@ dist/
 *.wav
 *.cadence
 .env*
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.webm
+*.mid
+*.midi
+.DS_Store

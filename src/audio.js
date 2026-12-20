@@ -72,12 +72,14 @@ function synth(t, p, rate) {
           0.215 *
           (sin(x) + 0.38 * sin(x * 2) + 0.14 * sin(x * 3) + 0.09 * sin(x * 5)) *
           Math.min(1, s * 16) *
-          (0.88 + 0.12 * sin(s * 12));
+          (0.78 + 0.12 * sin(s * 12) + 0.1 * sin(s * 33)) *
+          Math.pow(Math.max(0, 1 - s / d), 0.38);
       } else if (bass)
         v =
           0.35 *
           (sin(phase) + 0.3 * sin(phase * 2) + 0.12 * sin(phase * 3)) *
-          Math.exp(-1.6 * s);
+          Math.exp(-2.6 * s) *
+          (0.9 + 0.1 * sin(s * 48));
       else if (guitar)
         v =
           0.135 *
